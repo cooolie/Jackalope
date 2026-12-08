@@ -202,6 +202,7 @@ protected:
 
 private:
   HANDLE child_handle, child_thread_handle;
+  HANDLE job_handle = NULL;
 
   HANDLE devnul_handle = INVALID_HANDLE_VALUE;
 
@@ -236,7 +237,9 @@ private:
 
   uint64_t target_return_value;
 
-  void RetrieveThreadContext();
+  void RetrieveThreadContext(bool full = false);
+  HANDLE GetThreadHandle(DWORD tid);
+  void ClearThreadHandles();
   void CreateException(EXCEPTION_RECORD *win_exception_record,
                        Exception *exception);
 
@@ -245,6 +248,10 @@ private:
   DWORD thread_id;
   CONTEXT lcContext;
   bool have_thread_context;
+  bool have_full_context = false;
+  DWORD cached_tid = 0;
+  HANDLE cached_thread_handle = NULL;
+  std::unordered_map<DWORD, HANDLE> thread_handles;
   size_t allocation_granularity;
 
   bool force_dep;

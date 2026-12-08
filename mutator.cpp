@@ -114,11 +114,7 @@ bool AppendMutator::Mutate(Sample *inout_sample, PRNG *prng, std::vector<Sample 
   }
   if (append <= 0) return true;
   size_t new_size = old_size + append;
-  char *new_bytes = (char *)realloc(inout_sample->bytes, new_size);
-  if (!new_bytes) {
-    FATAL("realloc failed in appendmutator");
-  }
-  inout_sample->bytes = new_bytes;
+  inout_sample->EnsureCapacity(new_size);
   inout_sample->size = new_size;
   for (size_t i = old_size; i < new_size; i++) {
     inout_sample->bytes[i] = (char)prng->Rand(0, 255);
@@ -137,19 +133,12 @@ bool BlockInsertMutator::Mutate(Sample *inout_sample, PRNG *prng, std::vector<Sa
   size_t where = prng->Rand(0, (int)old_size);
   size_t new_size = old_size + to_insert;
   if (to_insert <= 0) return true;
-  
-  char *old_bytes = inout_sample->bytes;
-  char *new_bytes = (char *)malloc(new_size);
-  memcpy(new_bytes, old_bytes, where);
-  
-  for (size_t i = 0; i < to_insert; i++) {
-    new_bytes[where + i] = (char)prng->Rand(0, 255);
-  }
-  
-  memcpy(new_bytes + where + to_insert, old_bytes + where, old_size - where);
 
-  if (old_bytes) free(old_bytes);
-  inout_sample->bytes = new_bytes;
+  inout_sample->EnsureCapacity(new_size);
+  memmove(inout_sample->bytes + where + to_insert, inout_sample->bytes + where, old_size - where);
+  for (size_t i = 0; i < to_insert; i++) {
+    inout_sample->bytes[where + i] = (char)prng->Rand(0, 255);
+  }
   inout_sample->size = new_size;
   return true;
 }
@@ -163,18 +152,15 @@ bool BlockDuplicateMutator::Mutate(Sample *inout_sample, PRNG *prng, std::vector
   if ((inout_sample->size + blockcount * blocksize) > Sample::max_size)
     blockcount = (Sample::max_size - (int64_t)inout_sample->size) / blocksize;
   if (blockcount <= 0) return true;
-  char *newbytes;
-  newbytes = (char *)malloc(inout_sample->size + blockcount * blocksize);
-  memcpy(newbytes, inout_sample->bytes, blockpos + blocksize);
+  size_t old_size = inout_sample->size;
+  size_t extra = (size_t)blockcount * blocksize;
+  inout_sample->EnsureCapacity(old_size + extra);
+  size_t tail_start = blockpos + blocksize;
+  memmove(inout_sample->bytes + tail_start + extra, inout_sample->bytes + tail_start, old_size - tail_start);
   for (int64_t i = 0; i<blockcount; i++) {
-    memcpy(newbytes + blockpos + (i + 1)*blocksize, inout_sample->bytes + blockpos, blocksize);
+    memcpy(inout_sample->bytes + blockpos + (i + 1)*blocksize, inout_sample->bytes + blockpos, blocksize);
   }
-  memcpy(newbytes + blockpos + (blockcount + 1)*blocksize, 
-         inout_sample->bytes + blockpos + blocksize,
-         inout_sample->size - blockpos - blocksize);
-  if (inout_sample->bytes) free(inout_sample->bytes);
-  inout_sample->bytes = newbytes;
-  inout_sample->size = inout_sample->size + blockcount * blocksize;
+  inout_sample->size = old_size + extra;
   return true;
 }
 
@@ -320,7 +306,6 @@ bool SpliceMutator::Mutate(Sample *inout_sample, PRNG *prng, std::vector<Sample 
 
   if(points == 1) {
     size_t point1, point2;
-    char *new_bytes;
     size_t new_sample_size;
     if(displace) {
       point1 = prng->Rand(0, (int)(inout_sample->size - 1));
@@ -332,19 +317,15 @@ bool SpliceMutator::Mutate(Sample *inout_sample, PRNG *prng, std::vector<Sample 
       point2 = point1;
     }
     new_sample_size = point1 + (other_sample->size - point2);
-    if(new_sample_size == inout_sample->size) {
-      memcpy(inout_sample->bytes + point1, other_sample->bytes + point2, other_sample->size - point2);
-      return true;
-    } else {
-      new_bytes = (char *)malloc(new_sample_size);
-      memcpy(new_bytes, inout_sample->bytes, point1);
-      memcpy(new_bytes + point1, other_sample->bytes + point2, other_sample->size - point2);
-      free(inout_sample->bytes);
-      inout_sample->bytes = new_bytes;
-      inout_sample->size = new_sample_size;
-      if (inout_sample->size > Sample::max_size) inout_sample->Trim(Sample::max_size);
-      return true;
+    size_t copy_len = other_sample->size - point2;
+    if (new_sample_size > Sample::max_size) {
+      copy_len = Sample::max_size > point1 ? (Sample::max_size - point1) : 0;
+      new_sample_size = point1 + copy_len;
     }
+    inout_sample->EnsureCapacity(new_sample_size);
+    if (copy_len) memcpy(inout_sample->bytes + point1, other_sample->bytes + point2, copy_len);
+    inout_sample->size = new_sample_size;
+    return true;
   } else if(points != 2) {
     FATAL("Splice mutator can only work with 1 or 2 splice points");
   }
@@ -358,16 +339,17 @@ bool SpliceMutator::Mutate(Sample *inout_sample, PRNG *prng, std::vector<Sample 
     blockstart3 = blockstart1 + blocksize1;
     blocksize3 = inout_sample->size - blockstart3;
     size_t new_sample_size = blockstart1 + blocksize2 + blocksize3;
-    char *new_bytes = (char *)malloc(new_sample_size);
-    memcpy(new_bytes, inout_sample->bytes, blockstart1);
-    memcpy(new_bytes + blockstart1, other_sample->bytes + blockstart2, blocksize2);
-    memcpy(new_bytes + blockstart1 + blocksize2, inout_sample->bytes + blockstart3, blocksize3);
     if(new_sample_size > Sample::max_size) {
-      new_sample_size = Sample::max_size;
-      new_bytes = (char *)realloc(new_bytes, Sample::max_size);
+      size_t allowed = Sample::max_size > (blockstart1 + blocksize2) ? (Sample::max_size - blockstart1 - blocksize2) : 0;
+      blocksize3 = allowed;
+      if (blockstart1 + blocksize2 > Sample::max_size) {
+        blocksize2 = Sample::max_size > blockstart1 ? (Sample::max_size - blockstart1) : 0;
+      }
+      new_sample_size = blockstart1 + blocksize2 + blocksize3;
     }
-    free(inout_sample->bytes);
-    inout_sample->bytes = new_bytes;
+    inout_sample->EnsureCapacity(new_sample_size);
+    if (blocksize3) memmove(inout_sample->bytes + blockstart1 + blocksize2, inout_sample->bytes + blockstart3, blocksize3);
+    if (blocksize2) memcpy(inout_sample->bytes + blockstart1, other_sample->bytes + blockstart2, blocksize2);
     inout_sample->size = new_sample_size;
     return true;
   } else {
@@ -382,11 +364,12 @@ bool SpliceMutator::Mutate(Sample *inout_sample, PRNG *prng, std::vector<Sample 
       return true;
     }
     size_t new_sample_size = blockstart + blocksize;
-    char *new_bytes = (char *)malloc(new_sample_size);
-    memcpy(new_bytes, inout_sample->bytes, blockstart);
-    memcpy(new_bytes + blockstart, other_sample->bytes + blockstart, blocksize);
-    free(inout_sample->bytes);
-    inout_sample->bytes = new_bytes;
+    if (new_sample_size > Sample::max_size) {
+      blocksize = Sample::max_size > blockstart ? (Sample::max_size - blockstart) : 0;
+      new_sample_size = blockstart + blocksize;
+    }
+    inout_sample->EnsureCapacity(new_sample_size);
+    if (blocksize) memcpy(inout_sample->bytes + blockstart, other_sample->bytes + blockstart, blocksize);
     inout_sample->size = new_sample_size;
     return true;
   }

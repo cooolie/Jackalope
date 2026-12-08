@@ -19,15 +19,20 @@ limitations under the License.
 #include "common.h"
 #include "coverage.h"
 #include <algorithm>
+#include <iterator>
 
-ModuleCoverage::ModuleCoverage() {
-  module_name[0] = 0;
+ModuleCoverage::ModuleCoverage() = default;
+
+ModuleCoverage::ModuleCoverage(const std::string& name, const OffsetSet& offsets)
+  : module_name(name), offsets(offsets) {}
+
+ModuleCoverage::ModuleCoverage(const std::string& name, const std::set<uint64_t>& offsets)
+  : module_name(name) {
+  this->offsets.insert(offsets.begin(), offsets.end());
 }
 
-ModuleCoverage::ModuleCoverage(std::string& name, std::set<uint64_t> offsets) {
-  module_name = name;
-  this->offsets = offsets;
-}
+ModuleCoverage::ModuleCoverage(std::string name, OffsetSet&& offsets)
+  : module_name(std::move(name)), offsets(std::move(offsets)) {}
 
 ModuleCoverage *GetModuleCoverage(Coverage &coverage, std::string& name) {
   for (auto iter = coverage.begin(); iter != coverage.end(); iter++) {
@@ -42,9 +47,17 @@ void MergeCoverage(Coverage &coverage, Coverage &toAdd) {
   for (auto iter = toAdd.begin(); iter != toAdd.end(); iter++) {
     ModuleCoverage *module_coverage = GetModuleCoverage(coverage, iter->module_name);
     if (module_coverage) {
-      module_coverage->offsets.insert(
-        iter->offsets.begin(),
-        iter->offsets.end());
+      const auto &src = iter->offsets.raw();
+      auto &dst = module_coverage->offsets.raw();
+      if (src.empty()) continue;
+      if (dst.empty()) {
+        dst = src;
+      } else {
+        std::vector<uint64_t> merged;
+        merged.reserve(dst.size() + src.size());
+        std::set_union(dst.begin(), dst.end(), src.begin(), src.end(), std::back_inserter(merged));
+        dst.swap(merged);
+      }
     } else {
       coverage.push_back({ iter->module_name, iter->offsets });
     }
@@ -59,16 +72,13 @@ void CoverageIntersection(Coverage &coverage1,
     ModuleCoverage *module1 = &(*iter);
     ModuleCoverage *module2 = GetModuleCoverage(coverage2, iter->module_name);
     if (!module2) continue;
-    std::set<uint64_t> offsets;
-    for (auto offset1 = module1->offsets.begin();
-      offset1 != module1->offsets.end(); offset1++)
-    {
-      if (module2->offsets.find(*offset1) != module2->offsets.end()) {
-        offsets.insert(*offset1);
-      }
-    }
+    OffsetSet offsets;
+    const auto &a = module1->offsets.raw();
+    const auto &b = module2->offsets.raw();
+    offsets.reserve((std::min)(a.size(), b.size()));
+    std::set_intersection(a.begin(), a.end(), b.begin(), b.end(), std::back_inserter(offsets.raw()));
     if (!offsets.empty()) {
-      result.push_back({ iter->module_name, offsets });
+      result.push_back(ModuleCoverage(iter->module_name, std::move(offsets)));
     }
   }
 }
@@ -83,23 +93,12 @@ void CoverageSymmetricDifference(Coverage &coverage1,
     if (!module2) {
       result.push_back({ iter->module_name, iter->offsets });
     } else {
-      std::set<uint64_t> offsets;
-      for (auto offset1 = module1->offsets.begin();
-        offset1 != module1->offsets.end(); offset1++)
-      {
-        if (module2->offsets.find(*offset1) == module2->offsets.end()) {
-          offsets.insert(*offset1);
-        }
-      }
-      for (auto offset2 = module2->offsets.begin();
-        offset2 != module2->offsets.end(); offset2++)
-      {
-        if (module1->offsets.find(*offset2) == module1->offsets.end()) {
-          offsets.insert(*offset2);
-        }
-      }
+      OffsetSet offsets;
+      const auto &a = module1->offsets.raw();
+      const auto &b = module2->offsets.raw();
+      std::set_symmetric_difference(a.begin(), a.end(), b.begin(), b.end(), std::back_inserter(offsets.raw()));
       if (!offsets.empty()) {
-        result.push_back({ iter->module_name, offsets });
+        result.push_back(ModuleCoverage(iter->module_name, std::move(offsets)));
       }
     }
   }
@@ -125,16 +124,20 @@ void CoverageDifference(Coverage &coverage1,
     if (!module1) {
       result.push_back({ iter->module_name, iter->offsets });
     } else {
-      std::set<uint64_t> offsets;
-      for (auto offset2 = module2->offsets.begin();
-        offset2 != module2->offsets.end(); offset2++)
-      {
-        if (module1->offsets.find(*offset2) == module1->offsets.end()) {
-          offsets.insert(*offset2);
+      OffsetSet offsets;
+      const auto &a = module1->offsets.raw();
+      const auto &b = module2->offsets.raw();
+      if (b.size() * 16 < a.size()) {
+        for (uint64_t val : b) {
+          if (!std::binary_search(a.begin(), a.end(), val)) {
+            offsets.raw().push_back(val);
+          }
         }
+      } else {
+        std::set_difference(b.begin(), b.end(), a.begin(), a.end(), std::back_inserter(offsets.raw()));
       }
       if (!offsets.empty()) {
-        result.push_back({ iter->module_name, offsets });
+        result.push_back(ModuleCoverage(iter->module_name, std::move(offsets)));
       }
     }
   }
@@ -147,12 +150,10 @@ bool CoverageContains(Coverage &coverage1, Coverage &coverage2) {
     if (!module1) {
       return false;
     }
-    for (auto offset_iter = module2->offsets.begin();
-         offset_iter != module2->offsets.end(); offset_iter++)
-    {
-      if (module1->offsets.find(*offset_iter) == module1->offsets.end()) {
-        return false;
-      }
+    const auto &a = module1->offsets.raw();
+    const auto &b = module2->offsets.raw();
+    if (!std::includes(a.begin(), a.end(), b.begin(), b.end())) {
+      return false;
     }
   }
   return true;
@@ -187,14 +188,9 @@ void WriteCoverageBinary(Coverage& coverage, FILE *fp) {
     fwrite(iter->module_name.data(), str_size, 1, fp);
     uint64_t num_offsets = iter->offsets.size();
     fwrite(&num_offsets, sizeof(num_offsets), 1, fp);
-    uint64_t *offsets = (uint64_t *)malloc((size_t)num_offsets * sizeof(uint64_t));
-    size_t i = 0;
-    for (auto iter2 = iter->offsets.begin(); iter2 != iter->offsets.end(); iter2++) {
-      offsets[i] = *iter2;
-      i++;
+    if (num_offsets) {
+      fwrite(iter->offsets.data(), sizeof(uint64_t), (size_t)num_offsets, fp);
     }
-    fwrite(offsets, sizeof(uint64_t), (size_t)num_offsets, fp);
-    free(offsets);
   }
 }
 
@@ -221,13 +217,15 @@ void ReadCoverageBinary(Coverage& coverage, FILE *fp) {
     free(str_data);
     uint64_t num_offsets;
     fread(&num_offsets, sizeof(num_offsets), 1, fp);
-    uint64_t *offsets = (uint64_t *)malloc((size_t)num_offsets * sizeof(uint64_t));
-    fread(offsets, sizeof(uint64_t), (size_t)num_offsets, fp);
-    for (size_t i = 0; i < num_offsets; i++) {
-      module_coverage.offsets.insert(offsets[i]);
+    if (num_offsets) {
+      module_coverage.offsets.raw().resize((size_t)num_offsets);
+      fread(module_coverage.offsets.raw().data(), sizeof(uint64_t), (size_t)num_offsets, fp);
+      std::sort(module_coverage.offsets.raw().begin(), module_coverage.offsets.raw().end());
+      module_coverage.offsets.raw().erase(
+          std::unique(module_coverage.offsets.raw().begin(), module_coverage.offsets.raw().end()),
+          module_coverage.offsets.raw().end());
     }
-    free(offsets);
-    coverage.push_back(module_coverage);
+    coverage.push_back(std::move(module_coverage));
   }
 }
 

@@ -63,7 +63,7 @@ void LiteCov::NopCmpCovInstructions(ModuleInfo *module,
     char new_offset_data = static_cast<char>(cmp_record.match_width);
     WriteCodeAtOffset(module, cmp_record.match_width_offset,
                                &new_offset_data, 1);
-    CommitCode(module, cmp_record.instrumentation_offset, 1);
+    CommitCode(module, cmp_record.match_width_offset, 1);
   }
 }
 

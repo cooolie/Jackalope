@@ -28,6 +28,7 @@ class Sample {
 public:
   char *bytes;
   size_t size;
+  size_t capacity;
   std::string filename;
 
   Sample();
@@ -51,6 +52,8 @@ public:
 
   void Init(const char *data, size_t size);
   void Init(size_t size);
+  void EnsureCapacity(size_t needed);
+  void Assign(const Sample &in);
 
   void Append(char *data, size_t size);
 

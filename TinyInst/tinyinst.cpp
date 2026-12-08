@@ -181,10 +181,40 @@ size_t TinyInst::GetCurrentInstrumentedAddress(ModuleInfo *module) {
 // Writes the modified code from the debugger process into the target process
 void TinyInst::CommitCode(ModuleInfo *module, size_t start_offset, size_t size) {
   if (!module->instrumented_code_remote) return;
+  if (size == 0) return;
+  if (defer_commit) {
+    deferred_commits.push_back({start_offset, size});
+    return;
+  }
 
   RemoteWrite(module->instrumented_code_remote + start_offset,
               module->instrumented_code_local + start_offset,
               size);
+}
+
+void TinyInst::FlushDeferredCommits(ModuleInfo *module) {
+  if (!module->instrumented_code_remote || deferred_commits.empty()) {
+    deferred_commits.clear();
+    return;
+  }
+  size_t min_off = deferred_commits[0].first;
+  size_t max_off = min_off + deferred_commits[0].second;
+  for (size_t i = 1; i < deferred_commits.size(); i++) {
+    size_t s = deferred_commits[i].first;
+    size_t e = s + deferred_commits[i].second;
+    if (s < min_off) min_off = s;
+    if (e > max_off) max_off = e;
+  }
+  if (max_off > min_off) {
+    RemoteProtect(module->instrumented_code_remote + min_off, max_off - min_off, READWRITE);
+    for (const auto &patch : deferred_commits) {
+      RemoteWrite(module->instrumented_code_remote + patch.first,
+                  module->instrumented_code_local + patch.first,
+                  patch.second);
+    }
+    RemoteProtect(module->instrumented_code_remote + min_off, max_off - min_off, READEXECUTE);
+  }
+  deferred_commits.clear();
 }
 
 // Checks if there is sufficient space and writes code at the current offset

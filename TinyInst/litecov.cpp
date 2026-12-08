@@ -29,6 +29,7 @@ void ModuleCovData::ClearInstrumentationData() {
   coverage_buffer_next = 0;
   has_remote_coverage = false;
   buf_to_coverage.clear();
+  local_cov_buf.clear();
   coverage_to_inst.clear();
   ClearCmpCoverageData();
 }
@@ -160,6 +161,9 @@ void LiteCov::EmitCoverageInstrumentation(ModuleInfo *module,
     return;
   }
 
+  if (data->buf_to_coverage.size() <= data->coverage_buffer_next) {
+    data->buf_to_coverage.resize(data->coverage_buffer_next + 1, UINT64_MAX);
+  }
   data->buf_to_coverage[data->coverage_buffer_next] = coverage_code;
   data->coverage_to_inst[coverage_code] = module->instrumented_code_allocated;
 
@@ -222,7 +226,7 @@ void LiteCov::OnModuleEntered(ModuleInfo *module, size_t entry_address) {
   ModuleCovData *data = (ModuleCovData *)module->client_data;
   uint64_t coverage_code = GetEdgeCode(module, 0, entry_address);
   if (data->ignore_coverage.count(coverage_code) != 0) return;
-  data->collected_coverage.insert(coverage_code);
+  data->collected_coverage.push_back(coverage_code);
 }
 
 // checks if address is in any of our remote coverage buffers
@@ -265,18 +269,20 @@ void LiteCov::ClearRemoteBuffer(ModuleCovData *data) {
   if (!IsTargetAlive()) return;
   if (!data->coverage_buffer_remote) return;
   if (!data->has_remote_coverage) return;
+  if (data->coverage_buffer_next == 0) {
+    RemoteProtect(data->coverage_buffer_remote, data->coverage_buffer_size, READONLY);
+    data->has_remote_coverage = false;
+    return;
+  }
 
-  unsigned char *buf = (unsigned char *)malloc(data->coverage_buffer_next);
-  memset(buf, 0, data->coverage_buffer_next);
+  data->local_cov_buf.assign(data->coverage_buffer_next, 0);
 
-  RemoteWrite(data->coverage_buffer_remote, buf, data->coverage_buffer_next);
+  RemoteWrite(data->coverage_buffer_remote, data->local_cov_buf.data(), data->coverage_buffer_next);
 
   RemoteProtect(data->coverage_buffer_remote, data->coverage_buffer_size,
                 READONLY);
 
   data->has_remote_coverage = false;
-
-  free(buf);
 }
 
 void LiteCov::ClearCoverage(ModuleCovData *data) {
@@ -294,28 +300,69 @@ void LiteCov::ClearCoverage() {
 // fetches and decodes coverage from the remote buffer
 void LiteCov::CollectCoverage(ModuleCovData *data) {
   if (!data->has_remote_coverage) return;
+  if (data->coverage_buffer_next == 0) {
+    data->has_remote_coverage = false;
+    return;
+  }
 
-  unsigned char *buf = (unsigned char *)malloc(data->coverage_buffer_next);
+  size_t len = data->coverage_buffer_next;
+  if (data->local_cov_buf.size() < len) {
+    data->local_cov_buf.resize(len);
+  }
+  unsigned char *buf = data->local_cov_buf.data();
 
-  RemoteRead(data->coverage_buffer_remote, buf, data->coverage_buffer_next);
+  RemoteRead(data->coverage_buffer_remote, buf, len);
 
-  for (size_t i = 0; i < data->coverage_buffer_next; i++) {
-    if (buf[i]) {
-      auto iter = data->buf_to_coverage.find(i);
-      if (iter == data->buf_to_coverage.end()) {
+  size_t first_nz = len;
+  size_t last_nz = 0;
+  size_t i = 0;
+  while (i + 8 <= len) {
+    uint64_t word;
+    memcpy(&word, buf + i, 8);
+    if (word == 0) {
+      i += 8;
+      continue;
+    }
+    for (size_t j = 0; j < 8; j++) {
+      size_t idx = i + j;
+      unsigned char val = buf[idx];
+      if (!val) continue;
+      if (idx < first_nz) first_nz = idx;
+      last_nz = idx;
+      buf[idx] = 0;
+      uint64_t code = (idx < data->buf_to_coverage.size()) ? data->buf_to_coverage[idx] : UINT64_MAX;
+      if (code == UINT64_MAX) {
         if (compare_coverage) {
-          CollectCmpCoverage(data, i, buf[i]);
+          CollectCmpCoverage(data, idx, val);
         }
       } else {
-        uint64_t coverage_code = iter->second;
-        data->collected_coverage.insert(coverage_code);
+        data->collected_coverage.push_back(code);
       }
+    }
+    i += 8;
+  }
+  for (; i < len; i++) {
+    unsigned char val = buf[i];
+    if (!val) continue;
+    if (i < first_nz) first_nz = i;
+    last_nz = i;
+    buf[i] = 0;
+    uint64_t code = (i < data->buf_to_coverage.size()) ? data->buf_to_coverage[i] : UINT64_MAX;
+    if (code == UINT64_MAX) {
+      if (compare_coverage) {
+        CollectCmpCoverage(data, i, val);
+      }
+    } else {
+      data->collected_coverage.push_back(code);
     }
   }
 
-  free(buf);
-
-  ClearRemoteBuffer(data);
+  if (IsTargetAlive() && data->coverage_buffer_remote) {
+    if (first_nz <= last_nz) {
+      RemoteWrite(data->coverage_buffer_remote + first_nz, buf + first_nz, last_nz - first_nz + 1);
+    }
+    RemoteProtect(data->coverage_buffer_remote, data->coverage_buffer_size, READONLY);
+  }
   data->has_remote_coverage = false;
 }
 
@@ -333,6 +380,11 @@ void LiteCov::GetCoverage(Coverage &coverage, bool clear_coverage) {
 
     if (data->collected_coverage.empty()) continue;
 
+    std::sort(data->collected_coverage.begin(), data->collected_coverage.end());
+    data->collected_coverage.erase(
+        std::unique(data->collected_coverage.begin(), data->collected_coverage.end()),
+        data->collected_coverage.end());
+
     // check if that module is already in the coverage list
     // (if the client calls with non-empty initial coverage)
     ModuleCoverage *module_coverage =
@@ -341,7 +393,13 @@ void LiteCov::GetCoverage(Coverage &coverage, bool clear_coverage) {
       module_coverage->offsets.insert(data->collected_coverage.begin(),
                                       data->collected_coverage.end());
     } else {
-      coverage.push_back({module->module_name, data->collected_coverage});
+      OffsetSet os;
+      if (clear_coverage) {
+        os.assign_sorted_unique(std::move(data->collected_coverage));
+      } else {
+        os.insert(data->collected_coverage.begin(), data->collected_coverage.end());
+      }
+      coverage.push_back(ModuleCoverage(module->module_name, std::move(os)));
     }
   }
   if (clear_coverage) ClearCoverage();
@@ -361,9 +419,13 @@ void LiteCov::IgnoreCoverage(Coverage &coverage) {
 
     // if we already have instrumentation in place for some of the offsets
     // remove it here
+    defer_commit = true;
+    deferred_commits.clear();
     for (const uint64_t code_off : mod_cov.offsets) {
       ClearCoverageInstrumentation(module, code_off);
     }
+    defer_commit = false;
+    FlushDeferredCommits(module);
   }
 }
 
@@ -425,6 +487,6 @@ void LiteCov::CollectCmpCoverage(ModuleCovData *data, size_t buffer_offset,
     if (match == cmp_record->width) break;
     uint64_t coverage_code =
         GetCmpCode(cmp_record->bb_offset, cmp_record->cmp_offset, match);
-    data->collected_coverage.insert(coverage_code);
+    data->collected_coverage.push_back(coverage_code);
   }
 }

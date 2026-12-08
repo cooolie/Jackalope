@@ -55,3 +55,32 @@ int PRNG::SecureRandom(void *data, size_t size) {
 
   return 1;
 }
+
+static inline uint64_t rotl64(const uint64_t x, int k) {
+  return (x << k) | (x >> (64 - k));
+}
+
+XoshiroPRNG::XoshiroPRNG() {
+  PRNG::SecureRandom(s, sizeof(s));
+  if ((s[0] | s[1] | s[2] | s[3]) == 0) {
+    s[0] = 0x9E3779B97F4A7C15ULL;
+    s[1] = 0xBF58476D1CE4E5B9ULL;
+    s[2] = 0x94D049BB133111EBULL;
+    s[3] = 0xD6E8FEB86659FD93ULL;
+  }
+}
+
+uint32_t XoshiroPRNG::Rand() {
+  const uint64_t result = rotl64(s[0] + s[3], 23) + s[0];
+  const uint64_t t = s[1] << 17;
+
+  s[2] ^= s[0];
+  s[3] ^= s[1];
+  s[1] ^= s[2];
+  s[0] ^= s[3];
+
+  s[2] ^= t;
+  s[3] = rotl64(s[3], 45);
+
+  return (uint32_t)(result >> 32);
+}

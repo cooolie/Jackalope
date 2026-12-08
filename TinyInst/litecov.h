@@ -18,7 +18,9 @@ limitations under the License.
 #define LITECOV_H
 
 #include <unordered_map>
+#include <unordered_set>
 #include <set>
+#include <vector>
 
 #include "coverage.h"
 #include "tinyinst.h"
@@ -53,12 +55,13 @@ public:
   size_t coverage_buffer_size;
   size_t coverage_buffer_next;
 
-  std::set<uint64_t> collected_coverage;
-  std::set<uint64_t> ignore_coverage;
+  std::vector<uint64_t> collected_coverage;
+  std::unordered_set<uint64_t> ignore_coverage;
 
   // maps offset in the coverage buffer to
   // offset of the basic block / edge code
-  std::unordered_map<size_t, uint64_t> buf_to_coverage;
+  std::vector<uint64_t> buf_to_coverage;
+  std::vector<unsigned char> local_cov_buf;
 
   // maps coverage code (e.g. a bb offset)
   // to offset in the instrumented buffer

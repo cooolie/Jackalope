@@ -442,12 +442,12 @@ void Fuzzer::SaveSample(ThreadContext *tc, Sample *sample, uint32_t init_timeout
 
   output_mutex.Lock();
   char fileindex[20];
-  sprintf(fileindex, "%05lld", num_samples);
+  uint64_t saved_index = num_samples++;
+  sprintf(fileindex, "%05lld", saved_index);
   string filename = string("sample_") + fileindex;
   string outfile = DirJoin(sample_dir, filename);
-  sample->Save(outfile.c_str());
-  num_samples++;
   output_mutex.Unlock();
+  sample->Save(outfile.c_str());
 
   SampleQueueEntry *new_entry = new SampleQueueEntry();
   Sample *new_sample = new Sample(*sample);
@@ -463,7 +463,7 @@ void Fuzzer::SaveSample(ThreadContext *tc, Sample *sample, uint32_t init_timeout
     }
   }
   new_entry->priority = 0;
-  new_entry->sample_index = num_samples - 1;
+  new_entry->sample_index = saved_index;
   new_entry->sample_filename = filename;
   new_entry->ranges = ranges;
 
@@ -523,7 +523,7 @@ RunResult Fuzzer::RunSample(ThreadContext *tc, Sample *sample, int *has_new_cove
     MergeCoverage(totalCoverage, retryCoverage);
     CoverageIntersection(stableCoverage, retryCoverage, tmpCoverage);
 
-    stableCoverage = tmpCoverage;
+    stableCoverage = std::move(tmpCoverage);
   }
 
   Coverage variableCoverage;
@@ -619,10 +619,10 @@ int Fuzzer::InterestingSample(ThreadContext *tc, Sample *sample, Coverage *stabl
   // printf("New variable coverage:\n");
   // PrintCoverage(new_variable_coverage);
 
-  *stableCoverage = new_stable_coverage;
-  *variableCoverage = new_variable_coverage;
+  *stableCoverage = std::move(new_stable_coverage);
+  *variableCoverage = std::move(new_variable_coverage);
 
-  if (!new_stable_coverage.empty()) return 1;
+  if (!stableCoverage->empty()) return 1;
 
   return 0;
 }
@@ -674,10 +674,17 @@ void Fuzzer::SynchronizeAndGetJob(ThreadContext* tc, FuzzerJob* job) {
     (GetCurTime() > (last_server_update_time_ms + server_update_interval_ms)))
   {
     last_server_update_time_ms = GetCurTime();
+    uint64_t execs_snapshot = total_execs;
+    queue_mutex.Unlock();
+    std::list<Sample *> fetched_samples;
     server_mutex.Lock();
-    server->GetUpdates(server_samples, total_execs);
+    server->GetUpdates(fetched_samples, execs_snapshot);
     server_mutex.Unlock();
-    state = SERVER_SAMPLE_PROCESSING;
+    queue_mutex.Lock();
+    if (!fetched_samples.empty()) {
+      server_samples.splice(server_samples.end(), fetched_samples);
+      state = SERVER_SAMPLE_PROCESSING;
+    }
   }
 
   if (state == INPUT_SAMPLE_PROCESSING) {
@@ -724,13 +731,42 @@ void Fuzzer::SynchronizeAndGetJob(ThreadContext* tc, FuzzerJob* job) {
   }
 
   // create a job according to the state
+  job->discard_sample = false;
+  job->shared_borrow = false;
   if (state == FUZZING && !dry_run) {
     if (sample_queue.empty()) {
-      job->type = WAIT;
+      SampleQueueEntry* borrow_entry = NULL;
+      if (!all_entries.empty()) {
+        size_t n = all_entries.size();
+        for (size_t i = 0; i < n; i++) {
+          size_t idx = (borrow_cursor + i) % n;
+          SampleQueueEntry* cand = all_entries[idx];
+          if (!cand->discarded) {
+            borrow_entry = cand;
+            borrow_cursor = (idx + 1) % n;
+            break;
+          }
+        }
+      }
+      if (borrow_entry) {
+        if (borrow_entry->active_workers == 0) {
+          borrow_entry->sample->EnsureLoaded();
+        }
+        borrow_entry->active_workers++;
+        job->type = FUZZ;
+        job->entry = borrow_entry;
+        job->shared_borrow = true;
+      } else {
+        job->type = WAIT;
+      }
     } else {
       job->type = FUZZ;
       job->entry = sample_queue.top();
       sample_queue.pop();
+      if (job->entry->active_workers == 0) {
+        job->entry->sample->EnsureLoaded();
+      }
+      job->entry->active_workers++;
     }
   } else if (state == INPUT_SAMPLE_PROCESSING) {
     if (input_files.empty()) {
@@ -777,11 +813,19 @@ void Fuzzer::JobDone(FuzzerJob* job) {
   queue_mutex.Lock();
 
   if (job->type == FUZZ) {
-    if (job->discard_sample) {
-      job->entry->discarded = 1;
-      num_samples_discarded++;
-    } else {
-      sample_queue.push(job->entry);
+    if (job->entry->active_workers > 0) {
+      job->entry->active_workers--;
+    }
+    if (!keep_samples_in_memory && job->entry->active_workers == 0) {
+      job->entry->sample->FreeMemory();
+    }
+    if (!job->shared_borrow) {
+      if (job->discard_sample) {
+        job->entry->discarded = 1;
+        num_samples_discarded++;
+      } else {
+        sample_queue.push(job->entry);
+      }
     }
   } else if (job->type == PROCESS_SAMPLE) {
     delete job->sample;
@@ -793,8 +837,14 @@ void Fuzzer::JobDone(FuzzerJob* job) {
 
 void Fuzzer::FuzzJob(ThreadContext* tc, FuzzerJob* job) {
   SampleQueueEntry* entry = job->entry;
-  
-  tc->mutator->InitRound(entry->sample, entry->context);
+  MutatorSampleContext* mut_ctx = entry->context;
+  MutatorSampleContext* temp_ctx = NULL;
+  if (job->shared_borrow) {
+    temp_ctx = tc->mutator->CreateSampleContext(entry->sample);
+    mut_ctx = temp_ctx;
+  }
+
+  tc->mutator->InitRound(entry->sample, mut_ctx);
 
   if (track_ranges) tc->mutator->SetRanges(&entry->ranges);
 
@@ -802,10 +852,9 @@ void Fuzzer::FuzzJob(ThreadContext* tc, FuzzerJob* job) {
 
   job->discard_sample = false;
 
-  entry->sample->EnsureLoaded();
-
+  Sample mutated_sample;
   while (1) {
-    Sample mutated_sample = *entry->sample;
+    mutated_sample.Assign(*entry->sample);
     if (!tc->mutator->Mutate(&mutated_sample, tc->prng, tc->all_samples_local)) break;
     if (mutated_sample.size > Sample::max_size) {
       continue;
@@ -813,38 +862,45 @@ void Fuzzer::FuzzJob(ThreadContext* tc, FuzzerJob* job) {
 
     int has_new_coverage;
     RunResult result = RunSample(tc, &mutated_sample, &has_new_coverage, true, true, init_timeout, timeout, entry->sample);
-    AdjustSamplePriority(tc, entry, has_new_coverage);
+    if (!job->shared_borrow) {
+      AdjustSamplePriority(tc, entry, has_new_coverage);
+    }
     tc->mutator->NotifyResult(result, has_new_coverage);
 
-    entry->num_runs++;
-    if (has_new_coverage) {
-      entry->num_newcoverage++;
-      if(TrackHotOffsets()) {
-        size_t diff_offset = entry->sample->FindFirstDiff(mutated_sample);
-        tc->mutator->AddHotOffset(entry->context, diff_offset);
+    if (!job->shared_borrow) {
+      entry->num_runs++;
+      if (has_new_coverage) {
+        entry->num_newcoverage++;
+        if(TrackHotOffsets()) {
+          size_t diff_offset = entry->sample->FindFirstDiff(mutated_sample);
+          tc->mutator->AddHotOffset(entry->context, diff_offset);
+        }
       }
-    }
-    
-    if (result == HANG) entry->num_hangs++;
-    if (result == CRASH) entry->num_crashes++;
-    if ((entry->num_hangs > 10) &&
-      (entry->num_hangs > (entry->num_runs * acceptable_hang_ratio)))
-    {
-      WARN("Sample %lld produces too many hangs. Discarding\n", entry->sample_index);
-      job->discard_sample = true;
-      break;
-    }
-    if ((entry->num_crashes > 100) &&
-      (entry->num_crashes > (entry->num_runs * acceptable_crash_ratio)))
-    {
-      WARN("Sample %lld produces too many crashes. Discarding\n", entry->sample_index);
-      job->discard_sample = true;
-      break;
+
+      if (result == HANG) entry->num_hangs++;
+      if (result == CRASH) entry->num_crashes++;
+      if ((entry->num_hangs > 10) &&
+        (entry->num_hangs > (entry->num_runs * acceptable_hang_ratio)))
+      {
+        WARN("Sample %lld produces too many hangs. Discarding\n", entry->sample_index);
+        job->discard_sample = true;
+        break;
+      }
+      if ((entry->num_crashes > 100) &&
+        (entry->num_crashes > (entry->num_runs * acceptable_crash_ratio)))
+      {
+        WARN("Sample %lld produces too many crashes. Discarding\n", entry->sample_index);
+        job->discard_sample = true;
+        break;
+      }
+    } else if (has_new_coverage && TrackHotOffsets()) {
+      size_t diff_offset = entry->sample->FindFirstDiff(mutated_sample);
+      tc->mutator->AddHotOffset(entry->context, diff_offset);
     }
   }
 
-  if (!keep_samples_in_memory) {
-    entry->sample->FreeMemory();
+  if (temp_ctx) {
+    delete temp_ctx;
   }
 }
 
@@ -874,9 +930,9 @@ void Fuzzer::RunFuzzerThread(ThreadContext *tc) {
     switch (job.type) {
     case WAIT:
 #if defined(WIN32) || defined(_WIN32) || defined(__WIN32)
-      Sleep(1000);
+      Sleep(5);
 #else
-      usleep(1000000);
+      usleep(5000);
 #endif
       break;
     case PROCESS_SAMPLE:
@@ -1064,7 +1120,7 @@ void Fuzzer::ReplaceTargetCmdArg(ThreadContext *tc, const std::string &search, c
 }
 
 PRNG *Fuzzer::CreatePRNG(int argc, char **argv, ThreadContext *tc) {
-  return new MTPRNG();
+  return new XoshiroPRNG();
 }
 
 Instrumentation *Fuzzer::CreateInstrumentation(int argc, char **argv, ThreadContext *tc) {

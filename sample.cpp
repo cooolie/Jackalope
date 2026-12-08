@@ -27,6 +27,7 @@ size_t Sample::max_size = DEFAULT_MAX_SAMPLE_SIZE;
 
 Sample::Sample() {
   size = 0;
+  capacity = 0;
   bytes = NULL;
 }
 
@@ -37,22 +38,21 @@ Sample::~Sample() {
 void Sample::Clear() {
   if (bytes) free(bytes);
   bytes = NULL;
+  size = 0;
+  capacity = 0;
   filename.clear();
 }
 
 Sample::Sample(const Sample &in) {
   size = in.size;
-  bytes = (char *)malloc(size);
-  memcpy(bytes,in.bytes,size);
+  capacity = size;
+  bytes = capacity ? (char *)malloc(capacity) : NULL;
+  if (size) memcpy(bytes, in.bytes, size);
   filename = in.filename;
 }
 
 Sample& Sample::operator= (const Sample &in) {
-  if(bytes) free(bytes);
-  size = in.size;
-  bytes = (char *)malloc(size);
-  memcpy(bytes,in.bytes,size);
-  filename = in.filename;
+  Assign(in);
   return *this;
 }
 
@@ -73,6 +73,7 @@ int Sample::Load() {
 void Sample::FreeMemory() {
   if (bytes) free(bytes);
   bytes = NULL;
+  capacity = 0;
 }
 
 void Sample::EnsureLoaded() {
@@ -103,45 +104,57 @@ int Sample::Load(const char * filename) {
     return 0;
   }
   fseek(fp,0,SEEK_END);
-  size = ftell(fp);
+  size_t new_size = ftell(fp);
   fseek(fp,0,SEEK_SET);
-  if(bytes) free(bytes);
-  bytes = (char *)malloc(size);
+  EnsureCapacity(new_size);
+  size = new_size;
   fread(bytes, size, 1, fp);
   fclose(fp);
   return 1;
 }
 
+void Sample::EnsureCapacity(size_t needed) {
+  if (needed <= capacity) return;
+  size_t new_cap = capacity ? capacity * 2 : 64;
+  if (new_cap < needed) new_cap = needed;
+  char *new_bytes = (char *)realloc(bytes, new_cap);
+  if (!new_bytes) {
+    FATAL("Out of memory allocating sample buffer (%zu bytes)", new_cap);
+  }
+  bytes = new_bytes;
+  capacity = new_cap;
+}
+
+void Sample::Assign(const Sample &in) {
+  if (this == &in) return;
+  EnsureCapacity(in.size);
+  size = in.size;
+  if (size) memcpy(bytes, in.bytes, size);
+  filename = in.filename;
+}
+
 void Sample::Init(const char *data, size_t size) {
-  if(bytes) free(bytes);
+  EnsureCapacity(size);
   this->size = size;
-  bytes = (char *)malloc(size);
-  memcpy(bytes,data,size);
+  if (size) memcpy(bytes, data, size);
 }
 
 void Sample::Init(size_t size) {
-  if(bytes) free(bytes);
+  EnsureCapacity(size);
   this->size = size;
-  bytes = (char *)malloc(size);
-  memset(bytes,0,size);
+  if (size) memset(bytes, 0, size);
 }
 
 void Sample::Append(char *data, size_t size) {
   size_t oldsize = this->size;
-  this->size += size;
-  bytes = (char *)realloc(bytes,this->size);
-  memcpy(bytes+oldsize,data,size);
+  EnsureCapacity(oldsize + size);
+  this->size = oldsize + size;
+  if (size) memcpy(bytes + oldsize, data, size);
 }
 
 void Sample::Trim(size_t new_size) {
   if (new_size > this->size) return;
   this->size = new_size;
-  if(new_size == 0) {
-    free(bytes);
-    bytes = NULL;
-  } else {
-    bytes = (char *)realloc(bytes, this->size);
-  }
 }
 
 void Sample::Crop(size_t from, size_t to, Sample* out) {
@@ -161,8 +174,8 @@ void Sample::Resize(size_t new_size) {
     return;
   } else {
     size_t old_size = size;
+    EnsureCapacity(new_size);
     this->size = new_size;
-    bytes = (char *)realloc(bytes, this->size);
     memset(bytes + old_size, 0, new_size - old_size);
   }
 }

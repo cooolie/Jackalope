@@ -28,12 +28,22 @@ public:
   virtual uint32_t Rand() = 0;
 
   int Rand(int min, int max) {
-    if (min == max) return min;
-    return ((Rand() % (max - min + 1)) + min);
+    if (min >= max) return min;
+    uint64_t range = (uint64_t)(max - min) + 1;
+    return (int)(((uint64_t)Rand() * range) >> 32) + min;
   }
 
   /* generates a random number on [0,1]-real-interval */
   double RandReal() {
     return Rand() * (1.0 / 4294967295.0);
   }
+};
+
+class XoshiroPRNG : public PRNG {
+public:
+  XoshiroPRNG();
+  uint32_t Rand() override;
+
+private:
+  uint64_t s[4];
 };

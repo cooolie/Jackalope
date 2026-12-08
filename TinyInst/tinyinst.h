@@ -22,6 +22,8 @@ limitations under the License.
 #include <map>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
+#include <utility>
 
 #if defined(WIN32) || defined(_WIN32) || defined(__WIN32)
   #include "Windows/debugger.h"
@@ -131,6 +133,9 @@ protected:
 
   size_t GetCurrentInstrumentedAddress(ModuleInfo *module);
   void CommitCode(ModuleInfo *module, size_t start_offset, size_t size);
+  void FlushDeferredCommits(ModuleInfo *module);
+  bool defer_commit = false;
+  std::vector<std::pair<size_t, size_t>> deferred_commits;
 
   ModuleInfo *GetModuleByName(const char *name);
   ModuleInfo *GetModule(size_t address);

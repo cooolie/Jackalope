@@ -81,29 +81,56 @@ void Debugger::CreateException(EXCEPTION_RECORD *win_exception_record,
   }
 }
 
-void Debugger::RetrieveThreadContext() {
-  if (have_thread_context) return; // already done
-  lcContext.ContextFlags = CONTEXT_ALL;
-  HANDLE thread_handle = OpenThread(THREAD_ALL_ACCESS, FALSE, thread_id);
-  GetThreadContext(thread_handle, &lcContext);
-  CloseHandle(thread_handle);
+HANDLE Debugger::GetThreadHandle(DWORD tid) {
+  if (tid == cached_tid && cached_thread_handle) {
+    return cached_thread_handle;
+  }
+  auto it = thread_handles.find(tid);
+  if (it != thread_handles.end()) {
+    cached_tid = tid;
+    cached_thread_handle = it->second;
+    return it->second;
+  }
+  HANDLE h = OpenThread(THREAD_ALL_ACCESS, FALSE, tid);
+  if (!h) {
+    FATAL("OpenThread failed for tid %lu (GLE=%lu)", tid, GetLastError());
+  }
+  thread_handles[tid] = h;
+  cached_tid = tid;
+  cached_thread_handle = h;
+  return h;
+}
+
+void Debugger::ClearThreadHandles() {
+  for (auto &kv : thread_handles) {
+    if (kv.second) CloseHandle(kv.second);
+  }
+  thread_handles.clear();
+  cached_tid = 0;
+  cached_thread_handle = NULL;
+}
+
+void Debugger::RetrieveThreadContext(bool full) {
+  if (have_thread_context && (!full || have_full_context)) return;
+  lcContext.ContextFlags = full ? CONTEXT_ALL : (CONTEXT_INTEGER | CONTEXT_CONTROL);
+  GetThreadContext(GetThreadHandle(thread_id), &lcContext);
   have_thread_context = true;
+  have_full_context = full;
 }
 
 void Debugger::SaveRegisters(SavedRegisters* registers) {
-  RetrieveThreadContext();
+  RetrieveThreadContext(true);
   memcpy(&registers->saved_context, &lcContext, sizeof(registers->saved_context));
 }
 
 void Debugger::RestoreRegisters(SavedRegisters* registers) {
   have_thread_context = false;
+  have_full_context = false;
   memcpy(&lcContext, &registers->saved_context, sizeof(registers->saved_context));
 
-  HANDLE thread_handle = OpenThread(THREAD_ALL_ACCESS, FALSE, thread_id);
-  if (!SetThreadContext(thread_handle, &lcContext)) {
+  if (!SetThreadContext(GetThreadHandle(thread_id), &lcContext)) {
     FATAL("Error restoring registers");
   }
-  CloseHandle(thread_handle);
 }
 
 size_t Debugger::GetRegister(Register r) {
@@ -276,9 +303,7 @@ void Debugger::SetRegister(Register r, size_t value) {
 
 #endif
 
-  HANDLE thread_handle = OpenThread(THREAD_ALL_ACCESS, FALSE, thread_id);
-  SetThreadContext(thread_handle, &lcContext);
-  CloseHandle(thread_handle);
+  SetThreadContext(GetThreadHandle(thread_id), &lcContext);
 }
 
 
@@ -1214,9 +1239,7 @@ void Debugger::SetFunctionArguments(uint64_t* arguments, size_t num_args, uint64
     FATAL("Unknown calling convention");
   }
 
-  HANDLE thread_handle = OpenThread(THREAD_ALL_ACCESS, FALSE, thread_id);
-  SetThreadContext(thread_handle, &lcContext);
-  CloseHandle(thread_handle);
+  SetThreadContext(GetThreadHandle(thread_id), &lcContext);
 }
 
 // called when the target method is reached
@@ -1339,8 +1362,8 @@ int Debugger::HandleDebuggerBreakpoint(void *address) {
   FlushInstructionCache(child_handle, address, 1);
   // restore context
   CONTEXT lcContext;
-  lcContext.ContextFlags = CONTEXT_ALL;
-  HANDLE thread_handle = OpenThread(THREAD_ALL_ACCESS, FALSE, thread_id);
+  lcContext.ContextFlags = CONTEXT_CONTROL;
+  HANDLE thread_handle = GetThreadHandle(thread_id);
   GetThreadContext(thread_handle, &lcContext);
 #ifdef _WIN64
   lcContext.Rip--;
@@ -1348,7 +1371,6 @@ int Debugger::HandleDebuggerBreakpoint(void *address) {
   lcContext.Eip--;
 #endif
   SetThreadContext(thread_handle, &lcContext);
-  CloseHandle(thread_handle);
   // handle breakpoint
   switch (breakpoint->type) {
   case BREAKPOINT_ENTRYPOINT:
@@ -1515,6 +1537,7 @@ DebuggerStatus Debugger::DebugLoop(uint32_t timeout, bool killing)
   while (alive)
   {
     have_thread_context = false;
+    have_full_context = false;
 
     uint64_t begin_time = GetCurTime();
     BOOL wait_ret = WaitForDebugEvent(DebugEv, 100);
@@ -1568,6 +1591,17 @@ DebuggerStatus Debugger::DebugLoop(uint32_t timeout, bool killing)
     }
 
     case EXIT_THREAD_DEBUG_EVENT:
+      {
+        auto it = thread_handles.find(DebugEv->dwThreadId);
+        if (it != thread_handles.end()) {
+          if (it->second) CloseHandle(it->second);
+          if (cached_tid == DebugEv->dwThreadId) {
+            cached_tid = 0;
+            cached_thread_handle = NULL;
+          }
+          thread_handles.erase(it);
+        }
+      }
       break;
 
     case EXIT_PROCESS_DEBUG_EVENT:
@@ -1617,6 +1651,11 @@ void Debugger::StartProcess(char *cmd) {
   JOBOBJECT_EXTENDED_LIMIT_INFORMATION job_limit;
 
   DeleteBreakpoints();
+  ClearThreadHandles();
+  if (job_handle) {
+    CloseHandle(job_handle);
+    job_handle = NULL;
+  }
 
   if (sinkhole_stds && devnul_handle == INVALID_HANDLE_VALUE) {
     devnul_handle = CreateFile(
@@ -1732,8 +1771,10 @@ void Debugger::StartProcess(char *cmd) {
   child_entrypoint_reached = false;
   target_reached = false;
   have_thread_context = false;
+  have_full_context = false;
 
   if (mem_limit || cpu_aff) {
+    job_handle = hJob;
     if (!AssignProcessToJobObject(hJob, child_handle)) {
       FATAL("AssignProcessToJobObject failed, GLE=%d.\n", GetLastError());
     }
@@ -1777,6 +1818,11 @@ DebuggerStatus Debugger::Kill() {
 
   CloseHandle(child_handle);
   CloseHandle(child_thread_handle);
+  ClearThreadHandles();
+  if (job_handle) {
+    CloseHandle(job_handle);
+    job_handle = NULL;
+  }
 
   child_handle = NULL;
   child_thread_handle = NULL;

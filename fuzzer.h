@@ -110,7 +110,7 @@ protected:
     SampleQueueEntry() : sample(NULL), context(NULL),
       priority(0), sample_index(0), num_runs(0),
       num_crashes(0), num_hangs(0), num_newcoverage(0),
-      discarded(0) {}
+      discarded(0), active_workers(0) {}
 
     void Save(FILE *fp);
     void Load(FILE *fp);
@@ -127,6 +127,7 @@ protected:
     uint64_t num_hangs;
     uint64_t num_newcoverage;
     int32_t discarded;
+    size_t active_workers;
   };
   
   struct CmpEntryPtrs
@@ -151,6 +152,7 @@ protected:
       SampleQueueEntry* entry;
     };
     bool discard_sample;
+    bool shared_borrow;
   };
 
   void PrintUsage();
@@ -239,6 +241,7 @@ protected:
   std::list<Sample *> server_samples;
   FuzzerState state;
   size_t samples_pending;
+  size_t borrow_cursor = 0;
 
   bool save_hangs;
   double acceptable_hang_ratio;
