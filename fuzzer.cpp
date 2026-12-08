@@ -18,6 +18,12 @@ limitations under the License.
 
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
+#include <ctype.h>
+#if !defined(WIN32) && !defined(_WIN32) && !defined(__WIN32)
+#include <strings.h>
+#define _stricmp strcasecmp
+#endif
 #include "common.h"
 #include "sample.h"
 #include "fuzzer.h"
@@ -105,11 +111,36 @@ void Fuzzer::ParseOptions(int argc, char **argv) {
     should_restore_state = true;
   }
 
-  clean_target_on_coverage = GetBinaryOption("-clean_target_on_coverage", argc, argv, true);
+  clean_target_on_coverage = GetBinaryOption("-clean_target_on_coverage", argc, argv, false);
   coverage_reproduce_retries = GetIntOption("-coverage_retry", argc, argv, DEFAULT_COVERAGE_REPRODUCE_RETRIES);
   crash_reproduce_retries = GetIntOption("-crash_retry", argc, argv, DEFAULT_CRASH_REPRODUCE_RETRIES);
 
-  minimize_samples = GetBinaryOption("-minimize_samples", argc, argv, true);
+  minimize_samples = GetBinaryOption("-minimize_samples", argc, argv, false);
+
+  mem_limit = DEFAULT_MEM_LIMIT;
+  option = GetOption("-memlimited", argc, argv);
+  if (option) {
+    if (_stricmp(option, "none") == 0 || _stricmp(option, "off") == 0) {
+      mem_limit = 0;
+    } else {
+      char *endptr = NULL;
+      unsigned long long val = strtoull(option, &endptr, 10);
+      if (endptr == option) {
+        FATAL("Invalid -memlimited value: %s\n", option);
+      }
+      if (*endptr == '\0' || _stricmp(endptr, "m") == 0 || _stricmp(endptr, "mb") == 0) {
+        mem_limit = (uint64_t)val * 1024ULL * 1024ULL;
+      } else if (_stricmp(endptr, "g") == 0 || _stricmp(endptr, "gb") == 0) {
+        mem_limit = (uint64_t)val * 1024ULL * 1024ULL * 1024ULL;
+      } else if (_stricmp(endptr, "k") == 0 || _stricmp(endptr, "kb") == 0) {
+        mem_limit = (uint64_t)val * 1024ULL;
+      } else if (_stricmp(endptr, "b") == 0) {
+        mem_limit = (uint64_t)val;
+      } else {
+        FATAL("Invalid -memlimited suffix: %s\n", option);
+      }
+    }
+  }
 
   keep_samples_in_memory = GetBinaryOption("-keep_samples_in_memory", argc, argv, true);
 
@@ -138,6 +169,48 @@ void Fuzzer::SetupDirectories() {
   sample_dir = DirJoin(out_dir, "samples");
   CreateDirectory(sample_dir);
 }
+
+#if defined(WIN32) || defined(_WIN32) || defined(__WIN32)
+void Fuzzer::SetupJobObject() {
+  if (mem_limit == 0) return;
+
+  job_object = CreateJobObjectA(NULL, NULL);
+  if (!job_object) {
+    WARN("Failed to create job object (error %lu)\n", GetLastError());
+    return;
+  }
+
+  JOBOBJECT_EXTENDED_LIMIT_INFORMATION job_info;
+  ZeroMemory(&job_info, sizeof(job_info));
+  job_info.BasicLimitInformation.LimitFlags =
+      JOB_OBJECT_LIMIT_PROCESS_MEMORY | JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+
+  if (mem_limit > (uint64_t)SIZE_MAX) {
+    WARN("Memory limit exceeds addressable space, clamping to max\n");
+    job_info.ProcessMemoryLimit = SIZE_MAX;
+  } else {
+    job_info.ProcessMemoryLimit = (SIZE_T)mem_limit;
+  }
+
+  if (!SetInformationJobObject(job_object, JobObjectExtendedLimitInformation,
+                               &job_info, sizeof(job_info))) {
+    WARN("Failed to set job object memory limit (error %lu)\n", GetLastError());
+    CloseHandle(job_object);
+    job_object = NULL;
+    return;
+  }
+
+  if (!AssignProcessToJobObject(job_object, GetCurrentProcess())) {
+    WARN("Failed to assign process to job object (error %lu)\n", GetLastError());
+    CloseHandle(job_object);
+    job_object = NULL;
+    return;
+  }
+
+  SAY("Harness memory limit set to %llu MB via Job Object\n",
+      (unsigned long long)(mem_limit / (1024ULL * 1024ULL)));
+}
+#endif
 
 void *StartFuzzThread(void *arg) {
   Fuzzer::ThreadContext *tc = (Fuzzer::ThreadContext*)arg;
@@ -177,6 +250,10 @@ void Fuzzer::Run(int argc, char **argv) {
   ParseOptions(argc, argv);
 
   SetupDirectories();
+
+#if defined(WIN32) || defined(_WIN32) || defined(__WIN32)
+  SetupJobObject();
+#endif
 
   if(should_restore_state) {
     state = RESTORE_NEEDED;

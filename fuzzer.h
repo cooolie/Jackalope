@@ -43,8 +43,10 @@ class MutatorSampleContext;
 class Sample;
 class CoverageClient;
 
-#define DEFAULT_CRASH_REPRODUCE_RETRIES 10
+#define DEFAULT_CRASH_REPRODUCE_RETRIES 1
 #define DEFAULT_COVERAGE_REPRODUCE_RETRIES 3
+
+#define DEFAULT_MEM_LIMIT (4ULL * 1024 * 1024 * 1024)
 
 #define DELIVERY_RETRY_TIMES 100
 
@@ -155,6 +157,9 @@ protected:
   void ParseOptions(int argc, char **argv);
 
   void SetupDirectories();
+#if defined(WIN32) || defined(_WIN32) || defined(__WIN32)
+  void SetupJobObject();
+#endif
 
   ThreadContext *CreateThreadContext(int argc, char **argv, int thread_id);
   
@@ -214,6 +219,10 @@ protected:
   uint32_t timeout;
   uint32_t init_timeout;
   uint32_t corpus_timeout;
+  uint64_t mem_limit;
+#if defined(WIN32) || defined(_WIN32) || defined(__WIN32)
+  HANDLE job_object = NULL;
+#endif
 
   Mutex queue_mutex;
   Mutex output_mutex;

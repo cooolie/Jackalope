@@ -29,7 +29,7 @@ size_t GetFilesInDirectory(std::string directory, std::list<std::string> &list)
   if (dir.size() == 0) {
     dir = DIR_SEPARATOR;
   } else {
-    if (dir.back() != DIR_SEPARATOR) {
+    if (dir.back() != DIR_SEPARATOR && dir.back() != '/') {
       dir += DIR_SEPARATOR;
     }
   }
@@ -40,14 +40,21 @@ size_t GetFilesInDirectory(std::string directory, std::list<std::string> &list)
   WIN32_FIND_DATAA fd;
   HANDLE h = FindFirstFileA(search.c_str(), &fd);
 
-  if (h == INVALID_HANDLE_VALUE) return 0;
+  if (h == INVALID_HANDLE_VALUE) return list.size();
 
   do {
     if (strcmp(fd.cFileName, ".") == 0) continue;
     if (strcmp(fd.cFileName, "..") == 0) continue;
 
-    list.push_back(dir + fd.cFileName);
+    std::string path = dir + fd.cFileName;
+    if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+      GetFilesInDirectory(path, list);
+    } else {
+      list.push_back(path);
+    }
   } while (FindNextFileA(h, &fd));
+
+  FindClose(h);
 
   return list.size();
 }
@@ -65,14 +72,23 @@ size_t GetFilesInDirectory(std::string directory, std::list<std::string> &list)
   int n;
 
   n = scandir(directory.c_str(), &listing, NULL, alphasort);
+  if (n < 0) return list.size();
 
   for(int i = 0; i < n; i++) {
     if (strcmp(listing[i]->d_name, ".") == 0) continue;
     if (strcmp(listing[i]->d_name, "..") == 0) continue;
     if (strcmp(listing[i]->d_name, ".DS_Store") == 0) continue;
 
-    list.push_back(DirJoin(directory, listing[i]->d_name));
+    std::string path = DirJoin(directory, listing[i]->d_name);
+    struct stat st;
+    if (stat(path.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) {
+      GetFilesInDirectory(path, list);
+    } else {
+      list.push_back(path);
+    }
+    free(listing[i]);
   }
+  free(listing);
 
   return list.size();
 }

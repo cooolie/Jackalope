@@ -84,7 +84,7 @@ Usage:
 
 The following command line arguments are supported:
 
-`-in` - Input directory (directory containing initial sample set). If input directory is "-", the fuzzer attempts to restore the previous session (same as using the `-restore` flag).
+`-in` - Input directory (directory containing initial sample set, subdirectories are scanned recursively). If input directory is "-", the fuzzer attempts to restore the previous session (same as using the `-restore` flag).
 
 `-out` - Output directory
 
@@ -104,13 +104,15 @@ The following command line arguments are supported:
 
 `-start_server` - Run a server process instead of fuzzing process.
 
-`-crash_retry` - Number of times to try reproduce a crash. Defaults to 10. Crashes that don't reproduce within this number of retries or don't reproduce when running without instrumentation are marked as flaky.
+`-crash_retry` - Number of times to try reproduce a crash. Defaults to 1. Crashes that don't reproduce within this number of retries or don't reproduce when running without instrumentation are marked as flaky.
 
 `-coverage_retry` - Number of times to retry reproducing new coverage. Coverage that can't be reliably reproduced within this number of retry is considered flaky. Samples that contain only flaky coverage aren't saved.
 
-`-clean_target_on_coverage` - Restart the target when reproducing coverage. Defaults to true.
+`-clean_target_on_coverage` - Restart the target when reproducing coverage. Defaults to false.
 
-`-minimize_samples` - Attempt to minimize new samples before saving them to the corpus. Defaults to true.
+`-minimize_samples` - Attempt to minimize new samples before saving them to the corpus. Defaults to false.
+
+`-memlimited` - Per-process memory limit for the target harness via Windows Job Object (in MB by default, or with `K`/`M`/`G` suffix; `0` or `none` to disable). Defaults to 4096 MB (4 GB).
 
 `-iterations_per_round` - Number of times to mutate and run a sample from the corpus before moving on to the next sample. Defaults to 1000. You might consider decreasing this value for very slow targets.
 
