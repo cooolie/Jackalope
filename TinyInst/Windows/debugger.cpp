@@ -1141,6 +1141,96 @@ bool Debugger::IndexModuleDataPointers(
   return true;
 }
 
+bool Debugger::IndexExternalModuleIATs(
+    size_t min_address, size_t max_address,
+    const std::list<AddressRange>& executable_ranges,
+    std::unordered_map<uint32_t, std::vector<size_t>>* target_to_ext_slots,
+    std::vector<std::pair<size_t, size_t>>* ext_delay_ranges) {
+  target_to_ext_slots->clear();
+  if (ext_delay_ranges) ext_delay_ranges->clear();
+  if (!child_handle || min_address >= max_address || executable_ranges.empty()) {
+    return false;
+  }
+  if (child_ptr_size != 8 && child_ptr_size != 4) return false;
+
+  size_t exec_min = (size_t)-1;
+  size_t exec_max = 0;
+  for (const auto& r : executable_ranges) {
+    if (r.from < exec_min) exec_min = r.from;
+    if (r.to > exec_max) exec_max = r.to;
+  }
+
+  HMODULE *modules = NULL;
+  DWORD num_modules = GetLoadedModules(&modules);
+  if (!modules || num_modules == 0) return false;
+
+  auto scan_buf = [&](size_t base_va, const unsigned char *buf, size_t sz) {
+    for (size_t off = 0; off + child_ptr_size <= sz; off += child_ptr_size) {
+      size_t ptr = (child_ptr_size == 8)
+                       ? (size_t)(*(const uint64_t *)(buf + off))
+                       : (size_t)(*(const uint32_t *)(buf + off));
+      if (ptr < exec_min || ptr >= exec_max) continue;
+      bool in_exec = false;
+      for (const auto& r : executable_ranges) {
+        if (ptr >= r.from && ptr < r.to) {
+          in_exec = true;
+          break;
+        }
+      }
+      if (!in_exec) continue;
+      uint32_t target_rva = (uint32_t)(ptr - min_address);
+      (*target_to_ext_slots)[target_rva].push_back(base_va + off);
+    }
+  };
+
+  std::vector<unsigned char> iat_data;
+  unsigned char headers[4096];
+  for (DWORD m = 0; m < num_modules; m++) {
+    size_t mod_base = (size_t)modules[m];
+    if (mod_base == 0 || mod_base == min_address) continue;
+    size_t iat_min = 0, iat_max = 0;
+    if (GetReadOnlyIAT((void *)mod_base, &iat_min, &iat_max, &iat_data)) {
+      scan_buf(iat_min, iat_data.data(), iat_data.size());
+    }
+
+    // Also inspect .didat (delay-load IAT) sections for lazy/forwarded DLL calls (e.g. GDI32 -> gdi32full)
+    SIZE_T hdr_read = 0;
+    if (!ReadProcessMemory(child_handle, (LPCVOID)mod_base, headers, sizeof(headers), &hdr_read) ||
+        hdr_read < 0x100) {
+      continue;
+    }
+    DWORD pe_offset = *((DWORD *)(headers + 0x3C));
+    if (pe_offset + 0x18 > hdr_read) continue;
+    unsigned char *pe = headers + pe_offset;
+    if (*((DWORD *)pe) != 0x00004550) continue;
+    WORD num_sections = *((WORD *)(pe + 6));
+    WORD opt_hdr_size = *((WORD *)(pe + 20));
+    size_t sec_table_off = pe_offset + 0x18 + opt_hdr_size;
+    if (sec_table_off + (size_t)num_sections * 40 > hdr_read) continue;
+    for (WORD s = 0; s < num_sections; s++) {
+      unsigned char *sec = headers + sec_table_off + (size_t)s * 40;
+      if (memcmp(sec, ".didat", 6) == 0 && (sec[6] == '\0' || sec[6] == 'a')) {
+        DWORD virt_size = *((DWORD *)(sec + 8));
+        DWORD virt_addr = *((DWORD *)(sec + 12));
+        if (virt_addr != 0 && virt_size >= (DWORD)child_ptr_size && virt_size <= 256 * 1024) {
+          size_t didat_va = mod_base + virt_addr;
+          if (ext_delay_ranges) {
+            ext_delay_ranges->push_back({didat_va, (size_t)virt_size});
+          }
+          iat_data.resize(virt_size);
+          SIZE_T didat_read = 0;
+          if (ReadProcessMemory(child_handle, (LPCVOID)didat_va, iat_data.data(), virt_size, &didat_read) &&
+              didat_read >= child_ptr_size) {
+            scan_buf(didat_va, iat_data.data(), didat_read);
+          }
+        }
+      }
+    }
+  }
+  free(modules);
+  return true;
+}
+
 // returns an array of handles for all modules loaded in the target process
 DWORD Debugger::GetLoadedModules(HMODULE **modules) {
   DWORD module_handle_storage_size = 1024 * sizeof(HMODULE);
@@ -1770,6 +1860,10 @@ void Debugger::CleanupFastLoop() {
     CloseHandle(fast_loop_section);
     fast_loop_section = NULL;
   }
+  if (fast_loop_done_event) {
+    CloseHandle(fast_loop_done_event);
+    fast_loop_done_event = NULL;
+  }
   fast_loop_ctrl_remote = NULL;
   fast_loop_stub_remote = NULL;
 }
@@ -1818,6 +1912,7 @@ bool Debugger::InitFastLoop() {
   }
 
   fast_loop_ctrl->state = 0;
+  fast_loop_ctrl->debugger_waiting = 0;
   fast_loop_ctrl->return_val = 0;
   fast_loop_ctrl->target_addr = (uint64_t)target_address;
   for (int i = 0; i < 4; i++) {
@@ -1825,9 +1920,26 @@ bool Debugger::InitFastLoop() {
   }
   fast_loop_ctrl->switch_to_thread_addr =
       (uint64_t)GetProcAddress(GetModuleHandleA("kernel32.dll"), "SwitchToThread");
+  fast_loop_ctrl->done_event_handle = 0;
+  fast_loop_ctrl->set_event_addr = 0;
+
+  fast_loop_done_event = CreateEventA(NULL, FALSE, FALSE, NULL);
+  if (fast_loop_done_event) {
+    HANDLE remote_event = NULL;
+    if (DuplicateHandle(GetCurrentProcess(), fast_loop_done_event,
+                        child_handle, &remote_event,
+                        EVENT_MODIFY_STATE, FALSE, 0)) {
+      fast_loop_ctrl->done_event_handle = (uint64_t)remote_event;
+      fast_loop_ctrl->set_event_addr =
+          (uint64_t)GetProcAddress(GetModuleHandleA("kernel32.dll"), "SetEvent");
+    } else {
+      CloseHandle(fast_loop_done_event);
+      fast_loop_done_event = NULL;
+    }
+  }
 
   uint64_t ctrl_addr = (uint64_t)fast_loop_ctrl_remote;
-  unsigned char stub[97] = {
+  unsigned char stub[120] = {
     // 0x00: sub rsp, 0x20
     0x48, 0x83, 0xEC, 0x20,
     // 0x04 (wait_loop): mov r10, imm64(ctrl_addr)
@@ -1874,10 +1986,26 @@ bool Debugger::InitFastLoop() {
     0x49, 0xBA, 0, 0, 0, 0, 0, 0, 0, 0,
     // 0x54: mov [r10 + 0x08], rax
     0x49, 0x89, 0x42, 0x08,
-    // 0x58: mov dword ptr [r10], 2
-    0x41, 0xC7, 0x02, 0x02, 0x00, 0x00, 0x00,
-    // 0x5F: jmp wait_loop (-93 -> 0x04)
-    0xEB, 0xA3
+    // 0x58: mov eax, 2
+    0xB8, 0x02, 0x00, 0x00, 0x00,
+    // 0x5D: xchg dword ptr [r10], eax (implicit LOCK full barrier)
+    0x41, 0x87, 0x02,
+    // 0x60: cmp dword ptr [r10 + 0x04], 0 (debugger_waiting)
+    0x41, 0x83, 0x7A, 0x04, 0x00,
+    // 0x65: je wait_loop (-99 -> 0x04)
+    0x74, 0x9D,
+    // 0x67: mov rcx, [r10 + 0x40] (done_event_handle)
+    0x49, 0x8B, 0x4A, 0x40,
+    // 0x6B: mov rax, [r10 + 0x48] (set_event_addr)
+    0x49, 0x8B, 0x42, 0x48,
+    // 0x6F: test rax, rax
+    0x48, 0x85, 0xC0,
+    // 0x72: jz wait_loop (-112 -> 0x04)
+    0x74, 0x90,
+    // 0x74: call rax (SetEvent)
+    0xFF, 0xD0,
+    // 0x76: jmp wait_loop (-116 -> 0x04)
+    0xEB, 0x8C
   };
   memcpy(stub + 0x06, &ctrl_addr, 8);
   memcpy(stub + 0x4C, &ctrl_addr, 8);
@@ -1904,9 +2032,8 @@ DebuggerStatus Debugger::FastLoopWait(uint32_t timeout) {
     dbg_continue_needed = false;
   }
 
-  static bool timer_init = false;
-  if (!timer_init) {
-    timer_init = true;
+  static volatile LONG timer_init = 0;
+  if (InterlockedCompareExchange(&timer_init, 1, 0) == 0) {
     HMODULE winmm = LoadLibraryA("winmm.dll");
     if (winmm) {
       typedef UINT (WINAPI *PFN_timeBeginPeriod)(UINT);
@@ -1915,8 +2042,16 @@ DebuggerStatus Debugger::FastLoopWait(uint32_t timeout) {
     }
   }
 
+  typedef HANDLE (NTAPI *PFN_DbgUiGetThreadDebugObject)(void);
+  static PFN_DbgUiGetThreadDebugObject pDbgUiGetThreadDebugObject =
+      (PFN_DbgUiGetThreadDebugObject)GetProcAddress(
+          GetModuleHandleA("ntdll.dll"), "DbgUiGetThreadDebugObject");
+  HANDLE debug_obj = pDbgUiGetThreadDebugObject ? pDbgUiGetThreadDebugObject() : NULL;
+  bool can_event_wait = (fast_loop_done_event != NULL && debug_obj != NULL);
+
   uint64_t start_time = 0;
   uint32_t spins = 0;
+  bool had_debug_event = false;
   LPDEBUG_EVENT DebugEv = &dbg_debug_event;
   bool alive = true;
 
@@ -1927,10 +2062,12 @@ DebuggerStatus Debugger::FastLoopWait(uint32_t timeout) {
       return DEBUGGER_TARGET_END;
     }
 
-    _mm_pause();
-    spins++;
-    if (spins < 4096) {
-      if ((spins & 255) != 0) continue;
+    uint32_t spin_limit = had_debug_event ? 64 : 1024;
+    uint32_t poll_mask = had_debug_event ? 15 : 63;
+    if (spins < spin_limit) {
+      _mm_pause();
+      spins++;
+      if ((spins & poll_mask) != 0) continue;
     }
 
     if (start_time == 0) start_time = GetCurTime();
@@ -1939,8 +2076,53 @@ DebuggerStatus Debugger::FastLoopWait(uint32_t timeout) {
       return DEBUGGER_HANGED;
     }
 
-    DWORD wait_ms = (spins < 4096) ? 0 : 1;
+    if (spins >= spin_limit && can_event_wait) {
+      InterlockedExchange((volatile LONG *)&fast_loop_ctrl->debugger_waiting, 1);
+      if (fast_loop_ctrl->state == 2) {
+        InterlockedExchange((volatile LONG *)&fast_loop_ctrl->debugger_waiting, 0);
+        target_return_value = fast_loop_ctrl->return_val;
+        fast_loop_ctrl->state = 0;
+        return DEBUGGER_TARGET_END;
+      }
+      uint64_t rem = timeout - elapsed;
+      DWORD wait_ms = (rem > 50) ? 50 : (DWORD)rem;
+      HANDLE wait_handles[2] = { fast_loop_done_event, debug_obj };
+      DWORD w = WaitForMultipleObjects(2, wait_handles, FALSE, wait_ms);
+      InterlockedExchange((volatile LONG *)&fast_loop_ctrl->debugger_waiting, 0);
+
+      if (fast_loop_ctrl->state == 2) {
+        target_return_value = fast_loop_ctrl->return_val;
+        fast_loop_ctrl->state = 0;
+        return DEBUGGER_TARGET_END;
+      }
+      if (w == WAIT_OBJECT_0 + 1 || WaitForDebugEvent(DebugEv, 0)) {
+        if (w == WAIT_OBJECT_0 + 1 && !WaitForDebugEvent(DebugEv, 0)) {
+          continue;
+        }
+        had_debug_event = true;
+        have_thread_context = false;
+        have_full_context = false;
+        dbg_continue_needed = true;
+        dbg_continue_status = DBG_CONTINUE;
+        thread_id = DebugEv->dwThreadId;
+
+        DebuggerStatus ev_ret = ProcessDebugEvent(DebugEv, false, &alive);
+        if (ev_ret != DEBUGGER_CONTINUE) {
+          return ev_ret;
+        }
+        if (!alive) {
+          return DEBUGGER_PROCESS_EXIT;
+        }
+        ContinueDebugEvent(DebugEv->dwProcessId, DebugEv->dwThreadId, dbg_continue_status);
+        dbg_continue_needed = false;
+        spins = 0;
+      }
+      continue;
+    }
+
+    DWORD wait_ms = (spins < spin_limit) ? 0 : 1;
     if (WaitForDebugEvent(DebugEv, wait_ms)) {
+      had_debug_event = true;
       have_thread_context = false;
       have_full_context = false;
       dbg_continue_needed = true;

@@ -706,9 +706,8 @@ void Fuzzer::FlushPendingExecs(ThreadContext *tc, bool force) {
 
 RunResult Fuzzer::RunSampleAndGetCoverage(ThreadContext *tc, Sample *sample, Coverage *coverage, uint32_t init_timeout, uint32_t timeout) {
   // from this point on, the sample could be filtered
-  Sample filteredSample;
-  if (OutputFilter(sample, &filteredSample, tc)) {
-    sample = &filteredSample;
+  if (OutputFilter(sample, &tc->filtered_sample, tc)) {
+    sample = &tc->filtered_sample;
   }
 
   tc->pending_execs++;
@@ -920,7 +919,8 @@ RunResult Fuzzer::RunSample(ThreadContext *tc, Sample *sample, int *has_new_cove
     *has_new_coverage = 0;
   }
 
-  Coverage initialCoverage;
+  Coverage &initialCoverage = tc->initial_coverage;
+  initialCoverage.clear();
   tc->last_sample_exec_us = 0.0;
 
   uint64_t init_start_us = (adaptive_sched && coverage_reproduce_retries == 0 && state == INPUT_SAMPLE_PROCESSING)
@@ -1075,6 +1075,7 @@ void Fuzzer::SyncThreadCoverage(ThreadContext* tc) {
   if (tc->coverage_initialized && tc->synced_cov_epoch == cur_epoch) return;
 
   Coverage to_ignore;
+  std::vector<Coverage*> pending_deltas;
   coverage_mutex.Lock();
   if (!tc->coverage_initialized) {
     for (const auto& mc : fuzzer_coverage_sets) {
@@ -1086,13 +1087,18 @@ void Fuzzer::SyncThreadCoverage(ThreadContext* tc) {
     tc->synced_cov_epoch = coverage_changelog.size();
     tc->coverage_initialized = true;
   } else {
+    pending_deltas.reserve(coverage_changelog.size() - tc->synced_cov_epoch);
     for (size_t i = tc->synced_cov_epoch; i < coverage_changelog.size(); i++) {
       if (coverage_changelog[i].origin_thread_id == tc->thread_id) continue;
-      MergeCoverage(to_ignore, coverage_changelog[i].cov);
+      pending_deltas.push_back(&coverage_changelog[i].cov);
     }
     tc->synced_cov_epoch = coverage_changelog.size();
   }
   coverage_mutex.Unlock();
+
+  for (Coverage* delta : pending_deltas) {
+    MergeCoverage(to_ignore, *delta);
+  }
 
   if (!to_ignore.empty()) {
     tc->instrumentation->IgnoreCoverage(to_ignore);
@@ -1403,7 +1409,7 @@ void Fuzzer::FuzzJob(ThreadContext* tc, FuzzerJob* job) {
     if ((round_iter++ & 31) == 0) {
       SyncThreadCoverage(tc);
     }
-    mutated_sample.Assign(*entry->sample);
+    mutated_sample.AssignBytes(*entry->sample);
     if (!tc->mutator->Mutate(&mutated_sample, tc->prng, tc->all_samples_local)) break;
     if (mutated_sample.size > Sample::max_size) {
       continue;

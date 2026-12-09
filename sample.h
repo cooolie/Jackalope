@@ -54,6 +54,7 @@ public:
   void Init(size_t size);
   void EnsureCapacity(size_t needed);
   void Assign(const Sample &in);
+  void AssignBytes(const Sample &in);
 
   void Append(char *data, size_t size);
 

@@ -56,6 +56,7 @@ public:
 
   size_t coverage_buffer_size;
   size_t coverage_buffer_next;
+  size_t writable_size;
 
   std::vector<uint64_t> collected_coverage;
   std::unordered_set<uint64_t> ignore_coverage;
@@ -130,7 +131,7 @@ protected:
   uint64_t GetEdgeCode(ModuleInfo *module, size_t edge_address1, size_t edge_address2);
 
   ModuleCovData *GetDataByRemoteAddress(size_t address);
-  void HandleBufferWriteException(ModuleCovData *data);
+  void HandleBufferWriteException(ModuleCovData *data, size_t access_address);
 
   void ClearCoverage(ModuleCovData *data);
   void ClearRemoteBuffer(ModuleCovData *data);
@@ -148,6 +149,8 @@ protected:
 private:
   CovType coverage_type;
   bool compare_coverage;
+  bool any_remote_coverage = false;
+  bool any_collected_coverage = false;
   size_t skip_cov_instruction_br_off;
 };
 

@@ -133,6 +133,13 @@ void Sample::Assign(const Sample &in) {
   filename = in.filename;
 }
 
+void Sample::AssignBytes(const Sample &in) {
+  if (this == &in) return;
+  EnsureCapacity(in.size);
+  size = in.size;
+  if (size) memcpy(bytes, in.bytes, size);
+}
+
 void Sample::Init(const char *data, size_t size) {
   EnsureCapacity(size);
   this->size = size;

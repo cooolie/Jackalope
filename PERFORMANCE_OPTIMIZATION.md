@@ -84,6 +84,28 @@
 | **`litecov` 固定单种子 VP9**（1000 iters 单线程） | 无变异 | — | `192.2 /s`（P9，`5.202s`） | **`287.8 /s`（`3.475s`，原生 `411.9 /s`）** | 达原生速度 **69.9%** |
 | **`litecov` 固定单种子 MPEG**（500 iters 单线程） | 无变异 | — | `26.4 /s`（P9，`18.962s`） | **`59.2 /s`（`8.453s`，原生 `62.9 /s`）** | 达原生速度 **94.1%** |
 
+### 阶段八：P11–P15 事件驱动双路唤醒、外部 IAT / `.didat` 延迟加载修补与主循环零冗余开销
+- **P11：`FastLoopWait` 事件驱动双路唤醒 + 自适应自旋**（`TinyInst/Windows/debugger.h/.cpp`）：
+  - 在 `FastLoopControl` 新增 `debugger_waiting` 标志与跨进程 `done_event`（`DuplicateHandle`），子进程 stub 以 `xchg` 全屏障发布 `state = 2` 并仅在 `debugger_waiting != 0` 时调用 `SetEvent`；父进程结合 `ntdll!DbgUiGetThreadDebugObject()` 调用 `WaitForMultipleObjects` 消除 1ms `WaitForDebugEvent(1)` 轮询量化延迟，事件密集迭代自动收窄自旋窗口，同时修复 `timer_init` 线程安全问题。
+- **P12：`LiteCov` 按页前缀保护与 O(1) 无覆盖快返**（`TinyInst/litecov.h/.cpp`）：
+  - 追踪 `writable_size`，仅对实际已分配前缀 `[0, AlignUp(coverage_buffer_next, 4096))` 做 `RemoteProtect`，避免整块 `module->code_size` 页表变更与 TLB shootdown；新增 `any_remote_coverage` / `any_collected_coverage` 实现 O(1) 无覆盖快返，SHM 采集路径 8 字节整字清零。
+- **P13：Jackalope 主循环零冗余拷贝与缩锁**（`sample.h/.cpp`、`fuzzer.h/.cpp`）：
+  - 新增 `Sample::AssignBytes()` 消除每轮变异拷贝 `std::string filename`；`filtered_sample` / `initial_coverage` 下沉到 `ThreadContext` 复用容量；`coverage_changelog` 改为 `std::deque`，`SyncThreadCoverage` 锁内仅收集指针、出锁后合并。
+- **P14：MSVC Release `/LTCG` 跨静态库链接期优化**（`CMakeLists.txt`、`TinyInst/CMakeLists.txt`）：
+  - 为 Release 配置开启 `/O2 /Oi /Ot /GL` + `/LTCG`，消除 `fuzzerlib` 与 `tinyinst` 跨库边界内联障碍，并清理重复源列表。
+- **P15：外部已加载模块只读 IAT 与 `.didat` 延迟加载 IAT 动态修补**（`TinyInst/Windows/debugger.h/.cpp`、`TinyInst/tinyinst.h/.cpp`）：
+  - 在 `-patch_module_entries data` 下同步索引外部已加载模块（如 `gdi_harness.exe`、`GDI32.dll`）的只读 IAT 及 `.didat` 延迟加载 IAT 槽位，于 Run-1 首次触发 `TryExecuteInstrumented` 及跨重启 `PatchModuleEntries` 时原地修补为翻译地址，彻底消除 `GDI32.dll -> gdi32full.dll` 的延迟加载跨模块 `PAGE_NOACCESS` 异常风暴。
+
+#### 同机 A/B 对比（`ba76cac` 基线 vs **P11–P15**，含 `gdifuzz` 基准，全部 0 崩溃）
+| 基准场景 | 说明 | 基线 (`ba76cac`) | **P11–P15** | 提升幅度 |
+|---|---|---:|---:|---|
+| **`gdifuzz -resume`**（`-metafile_crossover_pct 35 -resume`，1 线程，90s） | 真实 `run_gdi_fuzz.bat` 语料副本（`gdiplus.dll` + `gdi32full.dll`） | `+3,335` execs (`37.1 /s`) · `1` hang | **`+6,965` execs (`77.4 /s`)** · `0` hangs | 吞吐 **+108.8% (2.09x)** |
+| **`litecov_gdi`**（固定单种子 `sample_00000`，1 线程，300 iters） | 零方差纯引擎吞吐（`gdiplus.dll` + `gdi32full.dll`） | `4.164s` (`72.0 /s`) · `422` 入口异常/次 | **`1.831s` (`163.8 /s`)** · `195` 入口异常/次 | 吞吐 **+127.5% (2.28x)** |
+| **`litecov_vp9`**（固定单种子 `01_vp9_8bit.ivf`，1 线程，1000 iters） | 零方差纯引擎吞吐（`msvp9dec_store.dll`） | `2.586s` (`386.6 /s`) | **`2.027s` (`493.4 /s`)** | 吞吐 **+27.6%** |
+| **`gdi_single_4t`**（单种子 `sample_00000`，4 线程，30s） | 多线程 fuzzing 吞吐与覆盖 | `12,226` execs (`407 /s`) · `11,295` offsets · `148` samples | **`13,102` execs (`422 /s`)** · **`11,998` offsets** · **`197` samples** | 吞吐 +3.7%，样本 **+33.1%** |
+| **`vp9_single_4t`**（单种子 `01_vp9_8bit.ivf`，4 线程，30s） | 多线程 fuzzing 吞吐与覆盖 | `48,087` execs (`1,602 /s`) · `6,383` offsets · `172` samples | `47,535` execs (`1,584 /s`) · **`6,591` offsets** · **`198` samples** | 覆盖 **+208 offsets**，样本 **+15.1%** |
+| **`test_4t`**（空载桩，4 线程，15s） | 极快目标（<50µs）回归校验 | `1,376,150` execs (`91,743 /s`) | `1,335,408` execs (`89,027 /s`) | 基本持平（-2.9%） |
+
 ---
 
 ## 3. 新增与变更的命令行选项

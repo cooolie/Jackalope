@@ -365,6 +365,8 @@ class ModuleInfo {
   std::unordered_set<size_t> entry_offsets;
   std::unordered_set<uint32_t> patched_entries_this_run;
   std::unordered_map<uint32_t, std::vector<uint32_t>> data_ptr_slots;
+  std::unordered_map<uint32_t, std::vector<size_t>> ext_iat_slots;
+  std::vector<std::pair<size_t, size_t>> ext_delay_ranges;
   bool data_ptr_slots_ready = false;
 
   UnwindData *unwind_data;

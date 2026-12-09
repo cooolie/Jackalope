@@ -177,6 +177,10 @@ protected:
   bool IndexModuleDataPointers(size_t min_address, size_t max_address,
                                const std::list<AddressRange>& executable_ranges,
                                std::unordered_map<uint32_t, std::vector<uint32_t>>* target_to_slots);
+  bool IndexExternalModuleIATs(size_t min_address, size_t max_address,
+                               const std::list<AddressRange>& executable_ranges,
+                               std::unordered_map<uint32_t, std::vector<size_t>>* target_to_ext_slots,
+                               std::vector<std::pair<size_t, size_t>>* ext_delay_ranges = NULL);
 
   HANDLE GetChildProcessHandle() { return child_handle; }
 
@@ -282,13 +286,16 @@ private:
 
   struct FastLoopControl {
     volatile uint32_t state;
-    volatile uint32_t pad;
+    volatile uint32_t debugger_waiting;
     volatile uint64_t return_val;
     uint64_t target_addr;
     uint64_t args[4];
     uint64_t switch_to_thread_addr;
+    uint64_t done_event_handle;
+    uint64_t set_event_addr;
   };
   HANDLE fast_loop_section = NULL;
+  HANDLE fast_loop_done_event = NULL;
   FastLoopControl *fast_loop_ctrl = NULL;
   void *fast_loop_ctrl_remote = NULL;
   void *fast_loop_stub_remote = NULL;

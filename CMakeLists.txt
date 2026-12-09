@@ -42,6 +42,11 @@ endif()
 
 project("fuzzer")
 
+if(MSVC)
+  add_compile_options($<$<CONFIG:Release>:/O2> $<$<CONFIG:Release>:/Oi> $<$<CONFIG:Release>:/Ot> $<$<CONFIG:Release>:/GL>)
+  add_link_options($<$<CONFIG:Release>:/LTCG>)
+endif()
+
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/third_party/Mersenne)
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/TinyInst)
 

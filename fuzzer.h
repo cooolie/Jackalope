@@ -19,6 +19,7 @@ limitations under the License.
 #include <string>
 #include <list>
 #include <vector>
+#include <deque>
 #include <queue>
 #include <unordered_map>
 #include <unordered_set>
@@ -89,6 +90,8 @@ public:
     uint64_t pending_execs = 0;
     uint64_t last_log_time_ms = 0;
     double last_sample_exec_us = 0.0;
+    Sample filtered_sample;
+    Coverage initial_coverage;
 
     ~ThreadContext();
   };
@@ -257,7 +260,7 @@ protected:
     Coverage cov;
   };
   std::vector<GlobalModCov> fuzzer_coverage_sets;
-  std::vector<CoverageDelta> coverage_changelog;
+  std::deque<CoverageDelta> coverage_changelog;
   std::atomic<size_t> coverage_epoch{0};
   std::atomic<size_t> total_fuzzer_offsets{0};
   std::atomic<uint64_t> global_avg_exec_us{0};

@@ -98,6 +98,8 @@ void ModuleInfo::ClearInstrumentation() {
   iat_max = 0;
   iat_data.clear();
   patched_entries_this_run.clear();
+  ext_iat_slots.clear();
+  ext_delay_ranges.clear();
 }
 
 void TinyInst::InvalidateCrossModuleLink(CrossModuleLink *link) {
@@ -1089,15 +1091,41 @@ bool TinyInst::TryExecuteInstrumented(char *address) {
       module->data_ptr_slots_ready) {
     uint32_t entry_rva = (uint32_t)((size_t)address - module->min_address);
     if (module->patched_entries_this_run.insert(entry_rva).second) {
+      size_t orig_val = (size_t)address;
       auto slot_it = module->data_ptr_slots.find(entry_rva);
       if (slot_it != module->data_ptr_slots.end()) {
-        size_t orig_val = (size_t)address;
         for (uint32_t slot_rva : slot_it->second) {
           void *slot_addr = (void *)(module->min_address + slot_rva);
           size_t cur_val = 0;
           RemoteRead(slot_addr, &cur_val, child_ptr_size);
           if (cur_val == orig_val) {
             RemoteWrite(slot_addr, &translated_address, child_ptr_size);
+          }
+        }
+      }
+      auto ext_it = module->ext_iat_slots.find(entry_rva);
+      if (ext_it != module->ext_iat_slots.end()) {
+        for (size_t slot_va : ext_it->second) {
+          void *slot_addr = (void *)slot_va;
+          size_t cur_val = 0;
+          RemoteRead(slot_addr, &cur_val, child_ptr_size);
+          if (cur_val == orig_val) {
+            RemoteWrite(slot_addr, &translated_address, child_ptr_size);
+          }
+        }
+      }
+      if (!module->ext_delay_ranges.empty()) {
+        std::vector<unsigned char> delay_buf;
+        for (const auto &dr : module->ext_delay_ranges) {
+          delay_buf.resize(dr.second);
+          RemoteRead((void *)dr.first, delay_buf.data(), dr.second);
+          for (size_t off = 0; off + child_ptr_size <= dr.second; off += child_ptr_size) {
+            size_t cur_val = (child_ptr_size == 8)
+                                 ? (size_t)(*(const uint64_t *)(delay_buf.data() + off))
+                                 : (size_t)(*(const uint32_t *)(delay_buf.data() + off));
+            if (cur_val == orig_val) {
+              RemoteWrite((void *)(dr.first + off), &translated_address, child_ptr_size);
+            }
           }
         }
       }
@@ -1366,6 +1394,12 @@ void TinyInst::InstrumentModule(ModuleInfo *module) {
         module->min_address, module->max_address,
         module->executable_ranges, &module->data_ptr_slots);
   }
+  if ((patch_module_entries & PatchModuleEntriesValue::DATA) &&
+      !HasEdgeInstrumentation()) {
+    IndexExternalModuleIATs(
+        module->min_address, module->max_address,
+        module->executable_ranges, &module->ext_iat_slots, &module->ext_delay_ranges);
+  }
 #endif
 
   if (patch_module_entries) PatchModuleEntries(module);
@@ -1465,14 +1499,27 @@ void TinyInst::PatchModuleEntries(ModuleInfo* module) {
         uint32_t entry_rva = (uint32_t)(kv.first - module->min_address);
         module->patched_entries_this_run.insert(entry_rva);
         auto slot_it = module->data_ptr_slots.find(entry_rva);
-        if (slot_it == module->data_ptr_slots.end()) continue;
-        for (uint32_t slot_rva : slot_it->second) {
-          void *slot_addr = (void *)(module->min_address + slot_rva);
-          size_t cur_val = 0;
-          RemoteRead(slot_addr, &cur_val, child_ptr_size);
-          if (cur_val == kv.first) {
-            size_t fixed = kv.second;
-            RemoteWrite(slot_addr, &fixed, child_ptr_size);
+        if (slot_it != module->data_ptr_slots.end()) {
+          for (uint32_t slot_rva : slot_it->second) {
+            void *slot_addr = (void *)(module->min_address + slot_rva);
+            size_t cur_val = 0;
+            RemoteRead(slot_addr, &cur_val, child_ptr_size);
+            if (cur_val == kv.first) {
+              size_t fixed = kv.second;
+              RemoteWrite(slot_addr, &fixed, child_ptr_size);
+            }
+          }
+        }
+        auto ext_it = module->ext_iat_slots.find(entry_rva);
+        if (ext_it != module->ext_iat_slots.end()) {
+          for (size_t slot_va : ext_it->second) {
+            void *slot_addr = (void *)slot_va;
+            size_t cur_val = 0;
+            RemoteRead(slot_addr, &cur_val, child_ptr_size);
+            if (cur_val == kv.first) {
+              size_t fixed = kv.second;
+              RemoteWrite(slot_addr, &fixed, child_ptr_size);
+            }
           }
         }
       }

@@ -124,10 +124,13 @@ endif()
 
 add_library(tinyinst STATIC
   ${arch_specific_files}
-  ${arch_specific_files}
   ${platform_specific_files}
   ${cross_platform_files}
 )
+
+if(MSVC)
+  target_compile_options(tinyinst PRIVATE $<$<CONFIG:Release>:/O2> $<$<CONFIG:Release>:/Oi> $<$<CONFIG:Release>:/Ot> $<$<CONFIG:Release>:/GL>)
+endif()
 
 target_include_directories(tinyinst PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}
