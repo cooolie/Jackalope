@@ -167,6 +167,9 @@ protected:
   void PatchPointersRemote(size_t min_address, size_t max_address, std::unordered_map<size_t, size_t>& search_replace);
   template<typename T>
   void PatchPointersRemoteT(size_t min_address, size_t max_address, std::unordered_map<size_t, size_t>& search_replace);
+  bool IndexModuleDataPointers(size_t min_address, size_t max_address,
+                               const std::list<AddressRange>& executable_ranges,
+                               std::unordered_map<uint32_t, std::vector<uint32_t>>* target_to_slots);
 
   HANDLE GetChildProcessHandle() { return child_handle; }
 

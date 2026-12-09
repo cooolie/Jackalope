@@ -66,6 +66,24 @@
 | **`mpeg_single_4t`**（单 TS 种子控制变量） | 20s | `706` execs · `6,346` offsets · `34` samples | **`847` execs** · **`6,376` offsets** · `45` samples | 吞吐 **+20.0%** |
 | **`mpeg_4t`**（25 种子高方差，样本耗时跨度 ~100x） | **180s** | `22,357` execs (`124.2 /s`) · `7,672` offsets | `13,696` execs (`76.1 /s`) · `7,599` offsets | 受 25 种子快/慢样本随机命中主导（单种子实测 **+20.0%**） |
 
+### 阶段七：P9–P10 多态内联缓存、共享分发桩与动态模块入口修补（`a5ea42e` + P10）
+- **P9：2-entry 多态内联缓存（PIC）+ 间接 `CALL` 直接 `call rel32` + 共享全局跳转表分发桩**（`TinyInst/tinyinst.h/.cpp`、`TinyInst/assembler.h`、`TinyInst/arch/x86/x86_assembler.h/.cpp`）：
+  - 每模块一次性生成共享 `jt_dispatch` / `jt_icall_dispatch` 哈希查表桩，消除每个间接调用点重复生成的 22 字节查表代码。
+  - x64 `ICALL` 直接内联 2-entry PIC + `call rel32(target)` + `return_address` fall-through，消除 `call +5; jmp return_address` 双跳并覆盖 VP9/COM 双态调用点，跨重启预填充双槽。
+  - `TranslateJmp` 将 `je +5; jmp prev` 改为 `jne prev`（命中零跳转 fall-through），同模块/近距外部目标直接 `jmp rel32`；同模块未翻译的无条件 `jmp rel32` 直接走 `fallthrough_next` 消除 5 字节 `JMP`。
+- **P10：基于数据段指针索引的动态模块入口修补（Run-1 实时生效 + 跨重启缓存）**（`TinyInst/Windows/debugger.h/.cpp`、`TinyInst/tinyinst.h/.cpp`）：
+  - 定位到 COM/WMF 目标剩余开销主因：外部模块反复经由 `.rdata`/`.data` vtable 调入目标 DLL 触发 `PAGE_NOACCESS` 调试异常（VP9 每次迭代 ~72 次，MPEG 每次迭代 ~560 次）。
+  - 模块插桩时按 8 字节对齐扫描非可执行数据段建立 `target_rva -> slot_rvas` 索引（跳过异常处理器，跨重启复用，兼容 P6 原始代码段缓存）；Run-1 首次触发 `TryExecuteInstrumented` 即校验并原地修补对应槽位为翻译地址，将稳态入口异常削减 **98.6%–99.6%**（Windows x64 默认启用 `-patch_module_entries data`，可通过 `-patch_module_entries off` 关闭）。
+
+#### 同机 A/B 对比（`0b6b305` 基线 vs `9d8318e` P4–P8 vs P9–P10，4 线程，全部 0 崩溃 0 挂起）
+| 基准场景 | 时长 | `0b6b305` 基线 | `9d8318e` (P4–P8) | **P9–P10** | 相对 `0b6b305` |
+|---|---:|---:|---:|---:|---|
+| **`vp9_4t`**（`msvp9dec_store.dll`，`-iterations 10000`） | **180s** | `134,041` execs (`744.7 /s`) · `6,703` offsets · `222` samples | `174,078` execs (`967.1 /s`) · `8,683` offsets · `248` samples | **`327,211` execs (`1,817.8 /s`，峰值 `2,768 /s`)** · **`9,473` offsets** · `346` samples | 吞吐 **+144.1% (2.44x)**，覆盖 **+41.3%** |
+| **`vp9_4t_i500`**（`-iterations 500` 高频重启） | 15s | `9,031` execs（峰值 `864 /s`） | `12,999` execs（峰值 `1,131 /s`） | **`20,083` execs**（峰值 **`1,939 /s`**） | 吞吐 **+122.4% (2.22x)** |
+| **`mpeg_single_4t`**（单 TS 种子 `--demux-only`） | 20s | — | `3,876` execs（P9，`6,476` offsets） | **`27,634` execs**（峰值 **`2,011 /s`**，`6,643` offsets） | 较 P9 **+612.9% (7.13x)** |
+| **`litecov` 固定单种子 VP9**（1000 iters 单线程） | 无变异 | — | `192.2 /s`（P9，`5.202s`） | **`287.8 /s`（`3.475s`，原生 `411.9 /s`）** | 达原生速度 **69.9%** |
+| **`litecov` 固定单种子 MPEG**（500 iters 单线程） | 无变异 | — | `26.4 /s`（P9，`18.962s`） | **`59.2 /s`（`8.453s`，原生 `62.9 /s`）** | 达原生速度 **94.1%** |
+
 ---
 
 ## 3. 新增与变更的命令行选项
@@ -74,6 +92,7 @@
 |---|---|---|
 | `-fast_loop` | `true`（Win64） | 启用进程内共享内存持久化循环；设为 `false` 回退经典 `PERSIST_END_EXCEPTION` 模式 |
 | `-rwx_jit` | `true`（Windows） | JIT 翻译页优先申请 `PAGE_EXECUTE_READWRITE`（失败自动回退 `READEXECUTE`） |
+| `-patch_module_entries` | `data`（Win64，原 `off`） | 动态修补 `.rdata`/`.data` 中指向已翻译入口的指针槽（COM vtable 等），消除跨模块 `PAGE_NOACCESS` 异常 |
 | `-adaptive_sched` | `true` | 启用基于语料中位数耗时的自适应种子调度与慢种子早退 |
 | `-deterministic_mutations` | `false`（原 `true`） | 关闭时自动跳过 `TrackHotOffsets()` 与 `SampleTrie` 构建 |
 | `-quiet` | `false` | 关闭 `Fuzzing sample` 进度日志（默认已按线程 1 秒节流） |

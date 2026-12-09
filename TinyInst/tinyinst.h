@@ -363,6 +363,9 @@ class ModuleInfo {
   std::unordered_map<size_t, size_t> tracepoints;
 
   std::unordered_set<size_t> entry_offsets;
+  std::unordered_set<uint32_t> patched_entries_this_run;
+  std::unordered_map<uint32_t, std::vector<uint32_t>> data_ptr_slots;
+  bool data_ptr_slots_ready = false;
 
   UnwindData *unwind_data;
   

@@ -97,6 +97,7 @@ void ModuleInfo::ClearInstrumentation() {
   iat_min = 0;
   iat_max = 0;
   iat_data.clear();
+  patched_entries_this_run.clear();
 }
 
 void TinyInst::InvalidateCrossModuleLink(CrossModuleLink *link) {
@@ -1074,6 +1075,29 @@ bool TinyInst::TryExecuteInstrumented(char *address) {
   }
 
   size_t translated_address = GetTranslatedAddress(module, (size_t)address);
+
+#if defined(WIN32) || defined(_WIN32) || defined(__WIN32)
+  if ((patch_module_entries & PatchModuleEntriesValue::DATA) &&
+      !HasEdgeInstrumentation() &&
+      module->data_ptr_slots_ready) {
+    uint32_t entry_rva = (uint32_t)((size_t)address - module->min_address);
+    if (module->patched_entries_this_run.insert(entry_rva).second) {
+      auto slot_it = module->data_ptr_slots.find(entry_rva);
+      if (slot_it != module->data_ptr_slots.end()) {
+        size_t orig_val = (size_t)address;
+        for (uint32_t slot_rva : slot_it->second) {
+          void *slot_addr = (void *)(module->min_address + slot_rva);
+          size_t cur_val = 0;
+          RemoteRead(slot_addr, &cur_val, child_ptr_size);
+          if (cur_val == orig_val) {
+            RemoteWrite(slot_addr, &translated_address, child_ptr_size);
+          }
+        }
+      }
+    }
+  }
+#endif
+
   OnModuleEntered(module, (size_t)address);
 
   translated_address = unwind_generator->MaybeRedirectExecution(module, translated_address);
@@ -1175,7 +1199,8 @@ void TinyInst::InstrumentModule(ModuleInfo *module) {
   }
   
   size_t image_size = module->max_address - module->min_address;
-  bool can_use_cache = (!patch_module_entries) &&
+  bool code_patching = (patch_module_entries & PatchModuleEntriesValue::CODE) != 0;
+  bool can_use_cache = (!code_patching) &&
                        (!module->cached_code_ranges.empty()) &&
                        (module->cached_min_address == module->min_address) &&
                        (module->cached_image_size == image_size);
@@ -1202,10 +1227,12 @@ void TinyInst::InstrumentModule(ModuleInfo *module) {
                       &module->executable_ranges,
                       &module->code_size,
                       module->do_protect);
-    if (!patch_module_entries && !module->executable_ranges.empty()) {
+    if (!code_patching && !module->executable_ranges.empty()) {
       module->cached_min_address = module->min_address;
       module->cached_image_size = image_size;
       module->cached_code_ranges.clear();
+      module->data_ptr_slots.clear();
+      module->data_ptr_slots_ready = false;
       module->cached_code_ranges.reserve(module->executable_ranges.size());
       for (const auto &r : module->executable_ranges) {
         CachedCodeRange cr;
@@ -1324,6 +1351,16 @@ void TinyInst::InstrumentModule(ModuleInfo *module) {
 
   OnModuleInstrumented(module);
 
+#if defined(WIN32) || defined(_WIN32) || defined(__WIN32)
+  if ((patch_module_entries & PatchModuleEntriesValue::DATA) &&
+      !HasEdgeInstrumentation() &&
+      !module->data_ptr_slots_ready) {
+    module->data_ptr_slots_ready = IndexModuleDataPointers(
+        module->min_address, module->max_address,
+        module->executable_ranges, &module->data_ptr_slots);
+  }
+#endif
+
   if (patch_module_entries) PatchModuleEntries(module);
 
   // Pre-translate and pre-populate global jumptables for previously seen
@@ -1416,7 +1453,25 @@ void TinyInst::PatchModuleEntries(ModuleInfo* module) {
   // execute it anymore, patching the entire library in the remote
   // process is equivalent to patching data only
   if (patch_module_entries & PatchModuleEntriesValue::DATA) {
-    PatchPointersRemote(module->min_address, module->max_address, search_replace);
+    if (module->data_ptr_slots_ready) {
+      for (const auto& kv : search_replace) {
+        uint32_t entry_rva = (uint32_t)(kv.first - module->min_address);
+        module->patched_entries_this_run.insert(entry_rva);
+        auto slot_it = module->data_ptr_slots.find(entry_rva);
+        if (slot_it == module->data_ptr_slots.end()) continue;
+        for (uint32_t slot_rva : slot_it->second) {
+          void *slot_addr = (void *)(module->min_address + slot_rva);
+          size_t cur_val = 0;
+          RemoteRead(slot_addr, &cur_val, child_ptr_size);
+          if (cur_val == kv.first) {
+            size_t fixed = kv.second;
+            RemoteWrite(slot_addr, &fixed, child_ptr_size);
+          }
+        }
+      }
+    } else {
+      PatchPointersRemote(module->min_address, module->max_address, search_replace);
+    }
   }
 
 #elif defined(__APPLE__)
@@ -1748,7 +1803,11 @@ void TinyInst::Init(int argc, char **argv) {
       FATAL("Unknown indirect instrumentation mode");
   }
 
+#if defined(_WIN64)
+  patch_module_entries = PatchModuleEntriesValue::DATA;
+#else
   patch_module_entries = PatchModuleEntriesValue::OFF;
+#endif
   option = GetOption("-patch_module_entries", argc, argv);
   if (option) {
     if (strcmp(option, "off") == 0)

@@ -864,6 +864,78 @@ void Debugger::PatchPointersRemoteT(size_t min_address, size_t max_address, std:
   free(buf);
 }
 
+bool Debugger::IndexModuleDataPointers(
+    size_t min_address, size_t max_address,
+    const std::list<AddressRange>& executable_ranges,
+    std::unordered_map<uint32_t, std::vector<uint32_t>>* target_to_slots) {
+  target_to_slots->clear();
+  if (!child_handle || min_address >= max_address || executable_ranges.empty()) {
+    return false;
+  }
+  if (child_ptr_size != 8 && child_ptr_size != 4) return false;
+
+  std::unordered_set<size_t> exception_handlers;
+  GetExceptionHandlers(min_address, exception_handlers);
+
+  size_t exec_min = (size_t)-1;
+  size_t exec_max = 0;
+  for (const auto& r : executable_ranges) {
+    if (r.from < exec_min) exec_min = r.from;
+    if (r.to > exec_max) exec_max = r.to;
+  }
+
+  std::vector<unsigned char> buf;
+  size_t cur = min_address;
+  while (cur < max_address) {
+    MEMORY_BASIC_INFORMATION mbi;
+    if (!VirtualQueryEx(child_handle, (LPCVOID)cur, &mbi, sizeof(mbi))) {
+      break;
+    }
+    size_t region_start = (size_t)mbi.BaseAddress;
+    size_t region_end = region_start + mbi.RegionSize;
+    if (region_end <= cur) break;
+    if (region_start < min_address) region_start = min_address;
+    if (region_end > max_address) region_end = max_address;
+
+    DWORD prot = mbi.Protect & 0xFF;
+    bool is_readable_data =
+        (mbi.State == MEM_COMMIT) &&
+        ((mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS)) == 0) &&
+        (prot == PAGE_READONLY || prot == PAGE_READWRITE ||
+         prot == PAGE_WRITECOPY);
+
+    if (is_readable_data && region_end > region_start) {
+      size_t sz = region_end - region_start;
+      buf.resize(sz);
+      SIZE_T num_read = 0;
+      if (ReadProcessMemory(child_handle, (LPCVOID)region_start, buf.data(), sz, &num_read) &&
+          num_read >= child_ptr_size) {
+        size_t align_pad = (child_ptr_size - (region_start % child_ptr_size)) % child_ptr_size;
+        for (size_t off = align_pad; off + child_ptr_size <= num_read; off += child_ptr_size) {
+          size_t ptr = (child_ptr_size == 8)
+                           ? (size_t)(*(const uint64_t *)(buf.data() + off))
+                           : (size_t)(*(const uint32_t *)(buf.data() + off));
+          if (ptr < exec_min || ptr >= exec_max) continue;
+          if (exception_handlers.find(ptr) != exception_handlers.end()) continue;
+          bool in_exec = false;
+          for (const auto& r : executable_ranges) {
+            if (ptr >= r.from && ptr < r.to) {
+              in_exec = true;
+              break;
+            }
+          }
+          if (!in_exec) continue;
+          uint32_t target_rva = (uint32_t)(ptr - min_address);
+          uint32_t slot_rva = (uint32_t)((region_start + off) - min_address);
+          (*target_to_slots)[target_rva].push_back(slot_rva);
+        }
+      }
+    }
+    cur = region_end;
+  }
+  return true;
+}
+
 // returns an array of handles for all modules loaded in the target process
 DWORD Debugger::GetLoadedModules(HMODULE **modules) {
   DWORD module_handle_storage_size = 1024 * sizeof(HMODULE);
