@@ -373,7 +373,40 @@ bool TinyInst::HandleBreakpoint(void *address) {
   if (HandleIndirectJMPBreakpoint(address)) return true;
 
   // invalid instruction
-  if (module->invalid_instructions.find((size_t)address) != module->invalid_instructions.end()) {
+  auto inv_iter = module->invalid_instructions.find((size_t)address);
+  if (inv_iter != module->invalid_instructions.end()) {
+    size_t orig_addr = inv_iter->second;
+    if (orig_addr) {
+      AddressRange *range = GetRegion(module, orig_addr);
+      if (range && orig_addr >= range->from && orig_addr < range->to) {
+        size_t max_len = range->to - orig_addr;
+        size_t check_len = (max_len > 4096) ? 4096 : max_len;
+        std::vector<char> live_buf(check_len);
+        RemoteRead((void *)orig_addr, live_buf.data(), check_len);
+        char *snap_ptr = range->data + (orig_addr - range->from);
+        if (memcmp(live_buf.data(), snap_ptr, check_len) != 0) {
+          // Runtime-decrypted / self-modified code detected (e.g. Warbird).
+          // Refresh local code snapshot from live memory and re-translate.
+          memcpy(snap_ptr, live_buf.data(), check_len);
+          uint32_t orig_rva = (uint32_t)(orig_addr - module->min_address);
+          module->basic_blocks.erase(orig_rva);
+          size_t new_translated = GetTranslatedAddress(module, orig_addr);
+          size_t bp_off = (size_t)address - (size_t)module->instrumented_code_remote;
+          int64_t rel = (int64_t)new_translated - (int64_t)((size_t)address + 5);
+          if (llabs(rel) <= 0x7FFFFFFF) {
+            unsigned char jmp5[5] = {0xE9, 0, 0, 0, 0};
+            int32_t disp = (int32_t)rel;
+            memcpy(jmp5 + 1, &disp, 4);
+            WriteCodeAtOffset(module, bp_off, jmp5, 5);
+            CommitCode(module, bp_off, 5);
+          }
+          module->invalid_instructions.erase(inv_iter);
+          new_translated = unwind_generator->MaybeRedirectExecution(module, new_translated);
+          SetRegister(ARCH_PC, new_translated);
+          return true;
+        }
+      }
+    }
     WARN("Attempting to execute an instruction TinyInst couldn't translate");
     WARN("This could be either due to a bug in the target or the bug/incompatibility in TinyInst");
     WARN("The target will crash now");
@@ -695,10 +728,20 @@ TinyInst::IndirectInstrumentation TinyInst::ShouldInstrumentIndirect(
 // when an invalid instruction is encountered
 // emit a breakpoint followed by crashing the process
 void TinyInst::InvalidInstruction(ModuleInfo *module) {
+  InvalidInstruction(module, 0);
+}
+
+void TinyInst::InvalidInstruction(ModuleInfo *module, size_t original_address) {
   size_t breakpoint_address = (size_t)module->instrumented_code_remote +
                               module->instrumented_code_allocated;
   assembler_->Breakpoint(module);
-  module->invalid_instructions.insert(breakpoint_address);
+#ifndef ARM64
+  // Reserve 4 extra bytes after 0xCC so a 5-byte JMP rel32 can patch in-place on SMC re-translation.
+  for (int i = 0; i < 4; i++) {
+    assembler_->Nop(module);
+  }
+#endif
+  module->invalid_instructions[breakpoint_address] = original_address;
   assembler_->Crash(module);
 }
 
@@ -823,7 +866,7 @@ void TinyInst::TranslateBasicBlock(char *address,
 
   if (!inst.bbend) {
     // WARN("Could not find end of bb at %p.\n", address);
-    InvalidInstruction(module);
+    InvalidInstruction(module, (size_t)address + offset);
     unwind_generator->OnBasicBlockEnd(module,
       (size_t)address + offset,
       GetCurrentInstrumentedAddress(module));

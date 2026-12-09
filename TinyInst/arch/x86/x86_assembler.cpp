@@ -1065,6 +1065,20 @@ bool X86Assembler::DecodeInstruction(Instruction &inst,
 
   if (xed_error != XED_ERROR_NONE) return false;
 
+  if (tinyinst_.child_ptr_size == 8) {
+    if (xed_decoded_inst_get_attribute(&inst.xedd, XED_ATTRIBUTE_RING0)) {
+      return false;
+    }
+    if (xed_decoded_inst_get_iclass(&inst.xedd) == XED_ICLASS_MOV &&
+        xed_decoded_inst_get_memory_displacement_width(&inst.xedd, 0) == 8) {
+      uint64_t addr = (uint64_t)xed_decoded_inst_get_memory_displacement(&inst.xedd, 0);
+      uint64_t top = addr >> 47;
+      if (top != 0 && top != 0x1FFFFULL) {
+        return false;
+      }
+    }
+  }
+
   inst.address = (size_t)buffer;
   inst.length = xed_decoded_inst_get_length(&inst.xedd);
   inst.bbend = false;

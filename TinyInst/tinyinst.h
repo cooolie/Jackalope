@@ -194,6 +194,7 @@ private:
                           std::vector<std::pair<uint32_t, uint32_t>> *offset_fixes);
   char *fallthrough_next = NULL;
   void InvalidInstruction(ModuleInfo* module);
+  void InvalidInstruction(ModuleInfo* module, size_t original_address);
 
   // relative jump outside of current module
   void OutsideJump(ModuleInfo* module, size_t address);
@@ -358,7 +359,7 @@ class ModuleInfo {
   size_t jt_dispatch_offset = 0;
   size_t jt_icall_dispatch_offset = 0;
 
-  std::unordered_set<size_t> invalid_instructions;
+  std::unordered_map<size_t, size_t> invalid_instructions;
   std::unordered_map<size_t, size_t> outside_jumps;
   std::unordered_map<size_t, size_t> tracepoints;
 
