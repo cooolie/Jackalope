@@ -90,6 +90,8 @@ public:
     size_t module_offset = 0;
     uint32_t stack_hash = 0;
     bool has_stack_hash = false;
+    std::string registers_summary;
+    std::vector<std::string> stack_frames;
   };
 
   Exception GetLastException() {

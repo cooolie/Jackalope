@@ -165,6 +165,12 @@ protected:
 
   void PrintUsage();
   void ParseOptions(int argc, char **argv);
+  void ValidateOptions(int argc, char **argv);
+  void RunReproduce(int argc, char **argv);
+  void AppendStatsCsv(const std::string &timestamp, uint64_t elapsed_sec,
+                      uint64_t cur_execs, uint64_t inst_execs_s, uint64_t avg_execs_s,
+                      size_t num_offsets);
+  void PrintFinalSummary(uint64_t elapsed_sec);
 
   void SetupDirectories();
 #if defined(WIN32) || defined(_WIN32) || defined(__WIN32)
@@ -294,9 +300,20 @@ protected:
   bool dump_coverage;
   
   bool skip_initial_server_sync = false;
+  bool overwrite_out = false;
+  std::string repro_file;
+  uint64_t max_time_sec = 0;
+  uint64_t max_execs = 0;
+  std::string stats_file;
+  std::atomic<int> active_threads{0};
+  std::vector<ThreadContext *> thread_contexts;
+  uint64_t start_time_ms = 0;
+  uint64_t last_new_cov_time_ms = 0;
+  std::atomic<uint64_t> last_new_crash_time_ms{0};
   
   Mutex crash_mutex;
   std::unordered_map<std::string, int> unique_crashes;
+  std::vector<std::string> discovered_crashes;
   
   uint64_t last_save_time;
   

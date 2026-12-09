@@ -292,6 +292,70 @@ std::string TinyInstInstrumentation::GetCrashName() {
   return stream.str();
 }
 
+std::string TinyInstInstrumentation::GetCrashReport() {
+  LiteCov::Exception exception = instrumentation->GetLastException();
+  std::stringstream stream;
+
+  stream << "Exception Type: ";
+  switch (exception.type) {
+  case LiteCov::ExceptionType::ACCESS_VIOLATION:
+    stream << "ACCESS_VIOLATION";
+    if (exception.maybe_execute_violation && !exception.maybe_write_violation) {
+      stream << " (EXECUTE)";
+    } else if (exception.maybe_write_violation && !exception.maybe_execute_violation) {
+      stream << " (WRITE)";
+    } else if (!exception.maybe_write_violation && !exception.maybe_execute_violation) {
+      stream << " (READ)";
+    }
+    break;
+  case LiteCov::ExceptionType::ILLEGAL_INSTRUCTION:
+    stream << "ILLEGAL_INSTRUCTION";
+    break;
+  case LiteCov::ExceptionType::STACK_OVERFLOW:
+    stream << "STACK_OVERFLOW";
+    break;
+  default:
+    stream << "OTHER";
+    break;
+  }
+  if (exception.exception_code != 0) {
+    stream << " (0x" << std::hex << exception.exception_code << std::dec << ")";
+  }
+  stream << "\n";
+
+  stream << "IP: 0x" << std::hex << (uintptr_t)exception.ip << std::dec;
+  if (!exception.module_name.empty()) {
+    stream << " (" << exception.module_name << "+0x"
+           << std::hex << exception.module_offset << std::dec << ")";
+  }
+  stream << "\n";
+
+  if (exception.type == LiteCov::ExceptionType::ACCESS_VIOLATION) {
+    stream << "Access Address: 0x" << std::hex << (uintptr_t)exception.access_address
+           << std::dec << " (" << ClassifyFaultAddress(exception.access_address) << ")\n";
+  }
+
+  if (exception.has_stack_hash) {
+    stream << "Stack Hash: stk"
+           << std::hex << std::setw(6) << std::setfill('0')
+           << (exception.stack_hash & 0xffffffu)
+           << std::dec << "\n";
+  }
+
+  if (!exception.registers_summary.empty()) {
+    stream << "\nRegisters:\n" << exception.registers_summary << "\n";
+  }
+
+  if (!exception.stack_frames.empty()) {
+    stream << "\nCall Stack:\n";
+    for (const auto &frame : exception.stack_frames) {
+      stream << "  " << frame << "\n";
+    }
+  }
+
+  return stream.str();
+}
+
 uint64_t TinyInstInstrumentation::GetReturnValue() {
   return instrumentation->GetTargetReturnValue();
 }

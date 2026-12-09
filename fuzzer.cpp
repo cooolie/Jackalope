@@ -21,9 +21,78 @@ limitations under the License.
 #include <stdlib.h>
 #include <algorithm>
 #include <chrono>
+#include <ctime>
+#include <unordered_set>
 #if defined(WIN32) || defined(_WIN32) || defined(__WIN32)
 #include <windows.h>
+#else
+#include <signal.h>
+#include <unistd.h>
 #endif
+
+static std::atomic<bool> g_stop_requested{false};
+static std::atomic<int> g_interrupt_count{0};
+
+static std::string FormatTimestamp() {
+  std::time_t now = std::time(nullptr);
+  std::tm tm_now = {};
+#if defined(WIN32) || defined(_WIN32) || defined(__WIN32)
+  localtime_s(&tm_now, &now);
+#else
+  localtime_r(&now, &tm_now);
+#endif
+  char buf[32];
+  snprintf(buf, sizeof(buf), "%04d-%02d-%02d %02d:%02d:%02d",
+           tm_now.tm_year + 1900, tm_now.tm_mon + 1, tm_now.tm_mday,
+           tm_now.tm_hour, tm_now.tm_min, tm_now.tm_sec);
+  return std::string(buf);
+}
+
+static std::string FormatDuration(uint64_t total_sec) {
+  uint64_t hours = total_sec / 3600;
+  uint64_t mins = (total_sec % 3600) / 60;
+  uint64_t secs = total_sec % 60;
+  char buf[32];
+  snprintf(buf, sizeof(buf), "%02llu:%02llu:%02llu",
+           (unsigned long long)hours,
+           (unsigned long long)mins,
+           (unsigned long long)secs);
+  return std::string(buf);
+}
+
+#if defined(WIN32) || defined(_WIN32) || defined(__WIN32)
+static BOOL WINAPI ConsoleCtrlHandler(DWORD ctrl_type) {
+  if (ctrl_type == CTRL_C_EVENT || ctrl_type == CTRL_BREAK_EVENT || ctrl_type == CTRL_CLOSE_EVENT) {
+    int count = g_interrupt_count.fetch_add(1) + 1;
+    g_stop_requested.store(true, std::memory_order_relaxed);
+    if (count == 1) {
+      fprintf(stderr, "\n[%s] Interrupt received, shutting down gracefully (press Ctrl+C again to force exit)...\n",
+              FormatTimestamp().c_str());
+      fflush(stderr);
+      return TRUE;
+    }
+    _exit(1);
+  }
+  return FALSE;
+}
+#else
+static void PosixSignalHandler(int) {
+  int count = g_interrupt_count.fetch_add(1) + 1;
+  g_stop_requested.store(true, std::memory_order_relaxed);
+  if (count >= 2) {
+    _exit(1);
+  }
+}
+#endif
+
+static void InstallSignalHandlers() {
+#if defined(WIN32) || defined(_WIN32) || defined(__WIN32)
+  SetConsoleCtrlHandler(ConsoleCtrlHandler, TRUE);
+#else
+  signal(SIGINT, PosixSignalHandler);
+  signal(SIGTERM, PosixSignalHandler);
+#endif
+}
 
 static inline uint64_t GetCurTimeUs() {
   return (uint64_t)std::chrono::duration_cast<std::chrono::microseconds>(
@@ -49,11 +118,94 @@ static inline uint64_t GetCurTimeUs() {
 using namespace std;
 
 void Fuzzer::PrintUsage() {
-  printf("Incorrect usage, please refer to the documentation\n");
+  printf(
+    "Usage:\n"
+    "  fuzzer -in <input_dir> -out <output_dir> [options] -- <target> [target_args...]\n"
+    "  fuzzer -repro <crash_file> [options] -- <target> [target_args...]\n"
+    "  fuzzer -start_server <host:port> -out <output_dir> [options]\n"
+    "\n"
+    "Core options:\n"
+    "  -in <dir>                Input corpus directory (or '-' to resume)\n"
+    "  -out <dir>               Output directory for samples, crashes, hangs, stats\n"
+    "  -resume / -restore       Resume fuzzing from existing state.dat in -out\n"
+    "  -overwrite               Allow overwriting an existing -out directory containing state.dat\n"
+    "  -repro <file>            Reproduce a single crash sample and print full crash report\n"
+    "  -nthreads <n>            Number of fuzzing worker threads (default: 1)\n"
+    "  -t <ms>                  Per-execution timeout in ms\n"
+    "  -t1 <ms>                 Initial execution timeout in ms (default: -t)\n"
+    "  -t_corpus <ms>           Corpus processing timeout in ms (default: -t)\n"
+    "  -max_time <sec>          Stop fuzzing gracefully after <sec> seconds\n"
+    "  -max_execs <n>           Stop fuzzing gracefully after <n> total executions\n"
+    "  -delivery <mode>         Sample delivery: file | shmem (default: file)\n"
+    "  -delivery_dir <dir>      Directory for file delivery temp files\n"
+    "  -file_extension <ext>    Extension for delivered sample files\n"
+    "  -max_sample_size <n>     Maximum sample size in bytes\n"
+    "  -save_hangs              Save hanging inputs to <out>/hangs\n"
+    "  -crash_retry <n>         Crash reproduction retries (default: 5)\n"
+    "  -coverage_retry <n>      Coverage reproduction retries (default: 5)\n"
+    "  -minimize_samples        Minimize new corpus samples\n"
+    "  -dict <file>             Dictionary file for mutations\n"
+    "  -memlimited <size>       Memory limit via Job Object (e.g. 2G, 512M, off)\n"
+    "  -dry_run                 Process initial corpus and exit\n"
+    "  -quiet                   Suppress per-sample log lines\n"
+    "  -h / --help              Show this help message\n"
+    "\n"
+    "Common TinyInst options:\n"
+    "  -instrument_module <m>   Module to instrument (repeatable)\n"
+    "  -target_module <m>       Target module for persistent mode\n"
+    "  -target_method <fn>      Target exported/symbol function name\n"
+    "  -target_offset <hex>     Target function offset in target module\n"
+    "  -nargs <n>               Number of target function arguments\n"
+    "  -persist / -loop         Enable persistent / in-process loop mode\n"
+    "  -iterations <n>          Iterations per target process restart\n"
+  );
   exit(0);
 }
 
+void Fuzzer::ValidateOptions(int argc, char **argv) {
+  static const std::unordered_set<std::string> known_value_options = {
+    "-in", "-out", "-delivery_dir", "-nthreads", "-t", "-t1", "-t_corpus",
+    "-server", "-start_server", "-server_update_interval", "-coverage_retry",
+    "-crash_retry", "-memlimited", "-max_sample_size", "-instrumentation",
+    "-delivery", "-file_extension", "-iterations_per_round", "-dict",
+    "-grammar", "-test_grammar", "-grammar_mutation_falloff",
+    "-grammar_minimization_limit", "-iterations", "-target_env",
+    "-target_module", "-target_method", "-target_offset", "-nargs",
+    "-callconv", "-covtype", "-mem_limit", "-stack_offset",
+    "-instrument_module", "-instrument_transitive", "-indirect_instrumentation",
+    "-patch_module_entries", "-repro", "-max_time", "-max_execs"
+  };
+  static const std::unordered_set<std::string> known_flag_options = {
+    "-h", "--help", "-save_hangs", "-restore", "-resume", "-overwrite",
+    "-clean_target_on_coverage", "-minimize_samples", "-keep_samples_in_memory",
+    "-quiet", "-adaptive_sched", "-track_ranges", "-dry_run",
+    "-incremental_coverage", "-add_all_inputs", "-dump_coverage",
+    "-skip_initial_server_sync", "-deterministic_mutations", "-deterministic_only",
+    "-mute_child", "-persist", "-loop", "-fast_loop", "-trace_debug_events",
+    "-force_dep", "-disable_aslr", "-private_dyld_cache", "-unmap_unused_pages",
+    "-unwind_in_process_lookup", "-trace_syscalls", "-cmp_coverage",
+    "-instrument_modules_on_load", "-patch_return_addresses",
+    "-instrument_cross_module_calls", "-persist_instrumentation_data",
+    "-trace_basic_blocks", "-trace_module_entries", "-full_address_map",
+    "-page_extend_modules", "-generate_unwind", "-rwx_jit"
+  };
+
+  for (int i = 1; i < argc; i++) {
+    if (strcmp(argv[i], "--") == 0) break;
+    if (i > 1 && known_value_options.count(argv[i - 1])) {
+      continue;
+    }
+    if (argv[i][0] == '-' && strcmp(argv[i], "-") != 0) {
+      if (!known_value_options.count(argv[i]) && !known_flag_options.count(argv[i])) {
+        WARN("Unknown option: %s (use -h for help)\n", argv[i]);
+      }
+    }
+  }
+}
+
 void Fuzzer::ParseOptions(int argc, char **argv) {
+  ValidateOptions(argc, argv);
+
   int server_update_interval = GetIntOption("-server_update_interval", argc, argv, 5 * 60);
   server_update_interval_ms = server_update_interval * 1000;
 
@@ -66,13 +218,26 @@ void Fuzzer::ParseOptions(int argc, char **argv) {
 
   save_hangs = GetBinaryOption("-save_hangs", argc, argv, false);
 
+  option = GetOption("-repro", argc, argv);
+  if (option) {
+    this->repro_file = option;
+  }
+
   option = GetOption("-in", argc, argv);
-  if (!option) PrintUsage();
-  this->in_dir = option;
+  if (option) {
+    this->in_dir = option;
+  } else if (repro_file.empty()) {
+    printf("Error: missing required option -in <input_dir>\n\n");
+    PrintUsage();
+  }
 
   option = GetOption("-out", argc, argv);
-  if (!option) PrintUsage();
-  this->out_dir = option;
+  if (option) {
+    this->out_dir = option;
+  } else if (repro_file.empty()) {
+    printf("Error: missing required option -out <output_dir>\n\n");
+    PrintUsage();
+  }
   
   option = GetOption("-delivery_dir", argc, argv);
   if (!option) {
@@ -98,6 +263,8 @@ void Fuzzer::ParseOptions(int argc, char **argv) {
   } else {
     target_argc = 0;
     target_argv = NULL;
+    printf("Error: missing target command after --\n\n");
+    PrintUsage();
   }
 
   timeout = GetIntOption("-t", argc, argv, 0x7FFFFFFF);
@@ -169,9 +336,23 @@ void Fuzzer::ParseOptions(int argc, char **argv) {
   dump_coverage = GetBinaryOption("-dump_coverage", argc, argv, false);
   
   skip_initial_server_sync = GetBinaryOption("-skip_initial_server_sync", argc, argv, skip_initial_server_sync);
+
+  overwrite_out = GetBinaryOption("-overwrite", argc, argv, false);
+  max_time_sec = (uint64_t)GetIntOption("-max_time", argc, argv, 0);
+  max_execs = (uint64_t)GetIntOption("-max_execs", argc, argv, 0);
 }
 
 void Fuzzer::SetupDirectories() {
+  if (!should_restore_state && !dry_run && !overwrite_out) {
+    std::string existing_state = DirJoin(out_dir, "state.dat");
+    FILE *fp = fopen(existing_state.c_str(), "rb");
+    if (fp) {
+      fclose(fp);
+      FATAL("Output directory '%s' already contains state.dat. Use -resume to continue or -overwrite to start fresh.\n",
+            out_dir.c_str());
+    }
+  }
+
   //create output directories
   CreateDirectory(out_dir);
   crash_dir = DirJoin(out_dir, "crashes");
@@ -180,6 +361,7 @@ void Fuzzer::SetupDirectories() {
   CreateDirectory(hangs_dir);
   sample_dir = DirJoin(out_dir, "samples");
   CreateDirectory(sample_dir);
+  stats_file = DirJoin(out_dir, "stats.csv");
 }
 
 #if defined(WIN32) || defined(_WIN32) || defined(__WIN32)
@@ -239,6 +421,13 @@ Fuzzer::ThreadContext::~ThreadContext() {
 }
 
 void Fuzzer::Run(int argc, char **argv) {
+  for (int i = 1; i < argc; i++) {
+    if (strcmp(argv[i], "--") == 0) break;
+    if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
+      PrintUsage();
+    }
+  }
+
   if (GetOption("-start_server", argc, argv)) {
     // run the server
     printf("Running as server\n");
@@ -249,6 +438,7 @@ void Fuzzer::Run(int argc, char **argv) {
   }
 
   printf("Fuzzer version 1.00\n");
+  InstallSignalHandlers();
 
   samples_pending = 0;
   
@@ -263,6 +453,11 @@ void Fuzzer::Run(int argc, char **argv) {
   global_avg_exec_us.store(0, std::memory_order_relaxed);
 
   ParseOptions(argc, argv);
+
+  if (!repro_file.empty()) {
+    RunReproduce(argc, argv);
+    return;
+  }
 
   SetupDirectories();
 
@@ -284,34 +479,222 @@ void Fuzzer::Run(int argc, char **argv) {
   }
   
   last_save_time = GetCurTime();
+  start_time_ms = last_save_time;
+  last_new_cov_time_ms = start_time_ms;
+  last_new_crash_time_ms.store(0, std::memory_order_relaxed);
+  active_threads.store(0, std::memory_order_relaxed);
+  thread_contexts.clear();
   
   for (int i = 1; i <= num_threads; i++) {
     ThreadContext *tc = CreateThreadContext(argc, argv, i);
+    thread_contexts.push_back(tc);
+    active_threads.fetch_add(1, std::memory_order_relaxed);
     CreateThread(StartFuzzThread, tc);
   }
 
   uint64_t last_execs = 0;
+  size_t last_reported_offsets = 0;
   
   uint32_t secs_to_sleep = 1;
   
-  while (1) {
+  while (!g_stop_requested.load(std::memory_order_relaxed)) {
+    for (int tick = 0; tick < (int)(secs_to_sleep * 5); tick++) {
+      if (g_stop_requested.load(std::memory_order_relaxed)) break;
 #if defined(WIN32) || defined(_WIN32) || defined(__WIN32)
-    Sleep(secs_to_sleep * 1000);
+      Sleep(200);
 #else
-    usleep(secs_to_sleep * 1000000);
+      usleep(200000);
 #endif
+    }
     
+    uint64_t now_ms = GetCurTime();
+    uint64_t elapsed_sec = (now_ms >= start_time_ms) ? ((now_ms - start_time_ms) / 1000) : 0;
     size_t num_offsets = total_fuzzer_offsets.load(std::memory_order_relaxed);
+    if (num_offsets > last_reported_offsets) {
+      last_reported_offsets = num_offsets;
+      last_new_cov_time_ms = now_ms;
+    }
+    uint64_t since_cov_sec = (now_ms >= last_new_cov_time_ms) ? ((now_ms - last_new_cov_time_ms) / 1000) : 0;
+    uint64_t last_crash_ms = last_new_crash_time_ms.load(std::memory_order_relaxed);
+    std::string since_crash_str = (last_crash_ms > 0 && now_ms >= last_crash_ms)
+        ? FormatDuration((now_ms - last_crash_ms) / 1000)
+        : std::string("none");
     
     uint64_t cur_execs = total_execs.load(std::memory_order_relaxed);
-    printf("\nTotal execs: %lld\nUnique samples: %lld (%lld discarded)\nCrashes: %lld (%lld unique)\nHangs: %lld\nOffsets: %zu\nExecs/s: %lld\n", cur_execs, num_samples, num_samples_discarded, num_crashes, num_unique_crashes, num_hangs, num_offsets, (cur_execs - last_execs) / secs_to_sleep);
+    uint64_t inst_execs_s = (cur_execs >= last_execs) ? ((cur_execs - last_execs) / secs_to_sleep) : 0;
+    uint64_t avg_execs_s = (elapsed_sec > 0) ? (cur_execs / elapsed_sec) : inst_execs_s;
+    std::string ts = FormatTimestamp();
+
+    printf("\n[%s] Elapsed: %s\n"
+           "Total execs: %llu (Execs/s: %llu, avg: %llu)\n"
+           "Unique samples: %llu (%llu discarded)\n"
+           "Offsets: %zu (last new cov: %s ago)\n"
+           "Crashes: %llu (%llu unique, last new: %s)\n"
+           "Hangs: %llu\n",
+           ts.c_str(), FormatDuration(elapsed_sec).c_str(),
+           (unsigned long long)cur_execs, (unsigned long long)inst_execs_s, (unsigned long long)avg_execs_s,
+           (unsigned long long)num_samples, (unsigned long long)num_samples_discarded,
+           num_offsets, FormatDuration(since_cov_sec).c_str(),
+           (unsigned long long)num_crashes, (unsigned long long)num_unique_crashes, since_crash_str.c_str(),
+           (unsigned long long)num_hangs);
+    fflush(stdout);
+
+    AppendStatsCsv(ts, elapsed_sec, cur_execs, inst_execs_s, avg_execs_s, num_offsets);
     last_execs = cur_execs;
     
     if (state == FUZZING && dry_run) {
       printf("\nDry run done\n");
-      exit(0);
+      g_stop_requested.store(true, std::memory_order_relaxed);
+      break;
+    }
+    if (max_time_sec > 0 && elapsed_sec >= max_time_sec) {
+      printf("\n[%s] Reached -max_time (%llu s), stopping...\n", ts.c_str(), (unsigned long long)max_time_sec);
+      g_stop_requested.store(true, std::memory_order_relaxed);
+      break;
+    }
+    if (max_execs > 0 && cur_execs >= max_execs) {
+      printf("\n[%s] Reached -max_execs (%llu), stopping...\n", ts.c_str(), (unsigned long long)max_execs);
+      g_stop_requested.store(true, std::memory_order_relaxed);
+      break;
     }
   }
+
+  // wait for worker threads to stop cleanly
+  for (int wait_ms = 0; wait_ms < 5000 && active_threads.load(std::memory_order_relaxed) > 0; wait_ms += 50) {
+#if defined(WIN32) || defined(_WIN32) || defined(__WIN32)
+    Sleep(50);
+#else
+    usleep(50000);
+#endif
+  }
+
+  if (!thread_contexts.empty() && state == FUZZING) {
+    SaveState(thread_contexts[0]);
+  }
+
+  uint64_t end_ms = GetCurTime();
+  uint64_t total_elapsed_sec = (end_ms >= start_time_ms) ? ((end_ms - start_time_ms) / 1000) : 0;
+  size_t final_offsets = total_fuzzer_offsets.load(std::memory_order_relaxed);
+  uint64_t final_execs = total_execs.load(std::memory_order_relaxed);
+  uint64_t final_avg = (total_elapsed_sec > 0) ? (final_execs / total_elapsed_sec) : final_execs;
+  AppendStatsCsv(FormatTimestamp(), total_elapsed_sec, final_execs, 0, final_avg, final_offsets);
+  PrintFinalSummary(total_elapsed_sec);
+}
+
+void Fuzzer::AppendStatsCsv(const std::string &timestamp, uint64_t elapsed_sec,
+                            uint64_t cur_execs, uint64_t inst_execs_s, uint64_t avg_execs_s,
+                            size_t num_offsets) {
+  if (stats_file.empty()) return;
+  output_mutex.Lock();
+  bool need_header = true;
+  FILE *check_fp = fopen(stats_file.c_str(), "rb");
+  if (check_fp) {
+    fseek(check_fp, 0, SEEK_END);
+    if (ftell(check_fp) > 0) need_header = false;
+    fclose(check_fp);
+  }
+  FILE *fp = fopen(stats_file.c_str(), "ab");
+  if (fp) {
+    if (need_header) {
+      fprintf(fp, "timestamp,elapsed_sec,total_execs,execs_per_sec,avg_execs_per_sec,unique_samples,discarded_samples,offsets,crashes,unique_crashes,hangs\n");
+    }
+    fprintf(fp, "%s,%llu,%llu,%llu,%llu,%llu,%llu,%zu,%llu,%llu,%llu\n",
+            timestamp.c_str(),
+            (unsigned long long)elapsed_sec,
+            (unsigned long long)cur_execs,
+            (unsigned long long)inst_execs_s,
+            (unsigned long long)avg_execs_s,
+            (unsigned long long)num_samples,
+            (unsigned long long)num_samples_discarded,
+            num_offsets,
+            (unsigned long long)num_crashes,
+            (unsigned long long)num_unique_crashes,
+            (unsigned long long)num_hangs);
+    fclose(fp);
+  }
+  output_mutex.Unlock();
+}
+
+void Fuzzer::PrintFinalSummary(uint64_t elapsed_sec) {
+  uint64_t cur_execs = total_execs.load(std::memory_order_relaxed);
+  uint64_t avg_execs_s = (elapsed_sec > 0) ? (cur_execs / elapsed_sec) : cur_execs;
+  size_t num_offsets = total_fuzzer_offsets.load(std::memory_order_relaxed);
+  printf("\n========== Fuzzing Summary ==========\n");
+  printf("Elapsed: %s\n", FormatDuration(elapsed_sec).c_str());
+  printf("Total execs: %llu (avg %llu execs/s)\n",
+         (unsigned long long)cur_execs, (unsigned long long)avg_execs_s);
+  printf("Unique samples: %llu (%llu discarded)\n",
+         (unsigned long long)num_samples, (unsigned long long)num_samples_discarded);
+  printf("Offsets: %zu\n", num_offsets);
+  printf("Crashes: %llu (%llu unique)\n",
+         (unsigned long long)num_crashes, (unsigned long long)num_unique_crashes);
+  printf("Hangs: %llu\n", (unsigned long long)num_hangs);
+  crash_mutex.Lock();
+  if (!discovered_crashes.empty()) {
+    printf("Unique crashes discovered:\n");
+    for (const auto &name : discovered_crashes) {
+      printf("  - %s\n", name.c_str());
+    }
+  }
+  crash_mutex.Unlock();
+  printf("=====================================\n");
+  fflush(stdout);
+}
+
+void Fuzzer::RunReproduce(int argc, char **argv) {
+  Sample sample;
+  if (!sample.Load(repro_file.c_str())) {
+    FATAL("Error loading repro sample: %s\n", repro_file.c_str());
+  }
+
+  if (delivery_dir.empty()) {
+#if defined(WIN32) || defined(_WIN32) || defined(__WIN32)
+    char tmp_path[MAX_PATH] = {};
+    if (GetTempPathA(sizeof(tmp_path), tmp_path) > 0) {
+      delivery_dir = tmp_path;
+    } else {
+      delivery_dir = ".";
+    }
+#else
+    delivery_dir = "/tmp";
+#endif
+  }
+
+  ThreadContext *tc = CreateThreadContext(argc, argv, 1);
+  Sample filtered_sample;
+  Sample *to_run = &sample;
+  if (OutputFilter(&sample, &filtered_sample, tc)) {
+    to_run = &filtered_sample;
+  }
+
+  printf("Reproducing sample: %s (%zu bytes)\n", repro_file.c_str(), to_run->size);
+  if (!tc->sampleDelivery->DeliverSample(to_run)) {
+    FATAL("Failed to deliver repro sample\n");
+  }
+
+  RunResult res = tc->instrumentation->RunWithCrashAnalysis(
+      tc->target_argc, tc->target_argv, init_timeout, timeout);
+
+  if (res == CRASH) {
+    std::string crash_name = tc->instrumentation->GetCrashName();
+    if (crash_name.rfind("crash_", 0) != 0) {
+      crash_name = "crash_" + crash_name;
+    }
+    printf("\nResult: CRASH\n");
+    printf("Crash Name: %s\n", crash_name.c_str());
+    std::string report = tc->instrumentation->GetCrashReport();
+    if (!report.empty()) {
+      printf("\n%s", report.c_str());
+    }
+  } else if (res == HANG) {
+    printf("\nResult: HANG\n");
+  } else {
+    printf("\nResult: OK (did not crash)\n");
+  }
+  fflush(stdout);
+
+  tc->instrumentation->CleanTarget();
+  delete tc;
 }
 
 void Fuzzer::FlushPendingExecs(ThreadContext *tc, bool force) {
@@ -378,6 +761,8 @@ RunResult Fuzzer::RunSampleAndGetCoverage(ThreadContext *tc, Sample *sample, Cov
     }
     
     bool should_save_crash = false;
+    bool is_new_unique_crash = false;
+    uint64_t unique_crash_idx = 0;
     int duplicates = 0;
     
     crash_mutex.Lock();
@@ -386,9 +771,13 @@ RunResult Fuzzer::RunSampleAndGetCoverage(ThreadContext *tc, Sample *sample, Cov
     auto crash_it = unique_crashes.find(crash_desc);
     if(crash_it == unique_crashes.end()) {
       should_save_crash = true;
+      is_new_unique_crash = true;
       duplicates = 1;
       unique_crashes[crash_desc] = 1;
       num_unique_crashes++;
+      unique_crash_idx = num_unique_crashes;
+      discovered_crashes.push_back(crash_desc);
+      last_new_crash_time_ms.store(GetCurTime(), std::memory_order_relaxed);
     } else {
       if(crash_it->second < MAX_IDENTICAL_CRASHES) {
         should_save_crash = true;
@@ -400,10 +789,28 @@ RunResult Fuzzer::RunSampleAndGetCoverage(ThreadContext *tc, Sample *sample, Cov
 
     if(should_save_crash) {
       string crash_filename = crash_desc + "_" + std::to_string(duplicates);
+      string crash_report = tc->instrumentation->GetCrashReport();
+      string ts = FormatTimestamp();
       
       output_mutex.Lock();
       string outfile = DirJoin(crash_dir, crash_filename);
       sample->Save(outfile.c_str());
+      if (!crash_report.empty()) {
+        string report_file = outfile + ".txt";
+        FILE *rfp = fopen(report_file.c_str(), "wb");
+        if (rfp) {
+          fprintf(rfp, "Timestamp: %s\nCrash Name: %s\nFlaky: %s\nSample Size: %zu bytes\n\n%s",
+                  ts.c_str(), crash_filename.c_str(), is_flaky ? "yes" : "no",
+                  sample->size, crash_report.c_str());
+          fclose(rfp);
+        }
+      }
+      if (is_new_unique_crash) {
+        printf("\n[%s] [NEW CRASH #%llu] %s (size=%zu)\n",
+               ts.c_str(), (unsigned long long)unique_crash_idx,
+               crash_filename.c_str(), sample->size);
+        fflush(stdout);
+      }
       output_mutex.Unlock();
 
       if (server) {
@@ -988,6 +1395,11 @@ void Fuzzer::FuzzJob(ThreadContext* tc, FuzzerJob* job) {
   double base_us = adaptive_sched ? (double)global_avg_exec_us.load(std::memory_order_relaxed) : 0.0;
   bool is_slow_entry = (base_us > 0.0 && entry->avg_exec_us > base_us * 1.5);
   while (1) {
+    if (g_stop_requested.load(std::memory_order_relaxed)) break;
+    if (max_execs > 0 && total_execs.load(std::memory_order_relaxed) >= max_execs) {
+      g_stop_requested.store(true, std::memory_order_relaxed);
+      break;
+    }
     if ((round_iter++ & 31) == 0) {
       SyncThreadCoverage(tc);
     }
@@ -1091,10 +1503,14 @@ void Fuzzer::ProcessSample(ThreadContext* tc, FuzzerJob* job) {
 }
 
 void Fuzzer::RunFuzzerThread(ThreadContext *tc) {
-  while (1) {
+  while (!g_stop_requested.load(std::memory_order_relaxed)) {
     FuzzerJob job;
 
     SynchronizeAndGetJob(tc, &job);
+    if (g_stop_requested.load(std::memory_order_relaxed)) {
+      JobDone(&job);
+      break;
+    }
 
     switch (job.type) {
     case WAIT:
@@ -1119,6 +1535,10 @@ void Fuzzer::RunFuzzerThread(ThreadContext *tc) {
 
     JobDone(&job);
   }
+
+  FlushPendingExecs(tc, true);
+  tc->instrumentation->CleanTarget();
+  active_threads.fetch_sub(1, std::memory_order_relaxed);
 }
 
 void Fuzzer::DumpCoverage() {

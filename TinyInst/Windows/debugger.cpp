@@ -54,6 +54,8 @@ void Debugger::CreateException(EXCEPTION_RECORD *win_exception_record,
   exception->module_offset = 0;
   exception->stack_hash = 0;
   exception->has_stack_hash = false;
+  exception->registers_summary.clear();
+  exception->stack_frames.clear();
 
   switch (win_exception_record->ExceptionCode) {
   case EXCEPTION_BREAKPOINT:
@@ -174,6 +176,36 @@ void Debugger::CaptureCrashInfo(Exception *exception) {
   ctx.ContextFlags = CONTEXT_FULL;
   if (!GetThreadContext(thread_handle, &ctx)) return;
 
+  char reg_buf[1024];
+#ifdef _WIN64
+  snprintf(reg_buf, sizeof(reg_buf),
+           "RIP=%016llx RSP=%016llx RBP=%016llx EFLAGS=%08lx\n"
+           "RAX=%016llx RBX=%016llx RCX=%016llx RDX=%016llx\n"
+           "RSI=%016llx RDI=%016llx R8 =%016llx R9 =%016llx\n"
+           "R10=%016llx R11=%016llx R12=%016llx R13=%016llx\n"
+           "R14=%016llx R15=%016llx",
+           (unsigned long long)ctx.Rip, (unsigned long long)ctx.Rsp,
+           (unsigned long long)ctx.Rbp, (unsigned long)ctx.EFlags,
+           (unsigned long long)ctx.Rax, (unsigned long long)ctx.Rbx,
+           (unsigned long long)ctx.Rcx, (unsigned long long)ctx.Rdx,
+           (unsigned long long)ctx.Rsi, (unsigned long long)ctx.Rdi,
+           (unsigned long long)ctx.R8,  (unsigned long long)ctx.R9,
+           (unsigned long long)ctx.R10, (unsigned long long)ctx.R11,
+           (unsigned long long)ctx.R12, (unsigned long long)ctx.R13,
+           (unsigned long long)ctx.R14, (unsigned long long)ctx.R15);
+#else
+  snprintf(reg_buf, sizeof(reg_buf),
+           "EIP=%08lx ESP=%08lx EBP=%08lx EFLAGS=%08lx\n"
+           "EAX=%08lx EBX=%08lx ECX=%08lx EDX=%08lx\n"
+           "ESI=%08lx EDI=%08lx",
+           (unsigned long)ctx.Eip, (unsigned long)ctx.Esp,
+           (unsigned long)ctx.Ebp, (unsigned long)ctx.EFlags,
+           (unsigned long)ctx.Eax, (unsigned long)ctx.Ebx,
+           (unsigned long)ctx.Ecx, (unsigned long)ctx.Edx,
+           (unsigned long)ctx.Esi, (unsigned long)ctx.Edi);
+#endif
+  exception->registers_summary = reg_buf;
+
   static std::mutex dbghelp_mutex;
   std::lock_guard<std::mutex> lock(dbghelp_mutex);
 
@@ -199,9 +231,10 @@ void Debugger::CaptureCrashInfo(Exception *exception) {
 
   uint32_t hash = 2166136261u;
   int hashed_frames = 0;
-  const int max_frames = 5;
+  const int max_hash_frames = 5;
+  const int max_trace_frames = 16;
 
-  for (int depth = 0; depth < max_frames; depth++) {
+  for (int depth = 0; depth < max_trace_frames; depth++) {
     if (!StackWalk64(machine_type,
                      child_handle,
                      thread_handle,
@@ -218,15 +251,24 @@ void Debugger::CaptureCrashInfo(Exception *exception) {
 
     std::string frame_mod;
     size_t frame_rva = 0;
+    char frame_line[512];
     if (ResolveAddressToModule(pc, loaded_modules, &frame_mod, &frame_rva)) {
-      for (char &ch : frame_mod) {
-        ch = (char)std::tolower((unsigned char)ch);
+      snprintf(frame_line, sizeof(frame_line), "#%d %s+0x%zx (0x%llx)",
+               depth, frame_mod.c_str(), frame_rva, (unsigned long long)pc);
+      exception->stack_frames.push_back(frame_line);
+      if (hashed_frames < max_hash_frames) {
+        for (char &ch : frame_mod) {
+          ch = (char)std::tolower((unsigned char)ch);
+        }
+        hash = Fnv1aUpdate(hash, frame_mod.data(), frame_mod.size());
+        uint64_t rva64 = (uint64_t)frame_rva;
+        hash = Fnv1aUpdate(hash, &rva64, sizeof(rva64));
+        hashed_frames++;
       }
-      hash = Fnv1aUpdate(hash, frame_mod.data(), frame_mod.size());
-      uint64_t rva64 = (uint64_t)frame_rva;
-      hash = Fnv1aUpdate(hash, &rva64, sizeof(rva64));
-      hashed_frames++;
     } else if (depth == 0) {
+      snprintf(frame_line, sizeof(frame_line), "#%d <unknown> (0x%llx)",
+               depth, (unsigned long long)pc);
+      exception->stack_frames.push_back(frame_line);
       uint16_t page_off = (uint16_t)(pc & 0xfff);
       hash = Fnv1aUpdate(hash, &page_off, sizeof(page_off));
       hashed_frames++;
