@@ -52,7 +52,7 @@ class UnwindGeneratorMacOS;
 #endif
 
 // must be a power of two
-#define JUMPTABLE_SIZE 0x2000
+#define JUMPTABLE_SIZE 0x8000
 
 // we will allocate
 // original_code_size * CODE_SIZE_MULTIPLIER +
@@ -249,6 +249,7 @@ private:
   bool generate_unwind;
 
   bool page_extend_modules;
+  bool rwx_jit;
 
   // these could be indexed by module1 and module2 for performance
   // but the assumption for now is that there won't be too many of
@@ -329,6 +330,7 @@ class ModuleInfo {
   UnwindData *unwind_data;
   
   bool do_protect;
+  bool jit_rwx = false;
 
   // clients can use this to store additional data
   // about the module

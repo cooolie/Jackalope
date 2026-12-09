@@ -77,6 +77,8 @@ unsigned char AND_EBX[] = {0x81, 0xe3, 0x00, 0x00, 0x00, 0x00};
 
 // mov rbx, rax
 unsigned char MOV_RBXRAX[] = {0x48, 0x89, 0xC3};
+// shr rbx, 1
+unsigned char SHR_RBX_1[] = {0x48, 0xD1, 0xEB};
 // mov ebx, eax
 unsigned char MOV_EBXEAX[] = {0x89, 0xC3};
 
@@ -468,9 +470,11 @@ void X86Assembler::InstrumentGlobalIndirect(ModuleInfo *module,
   }
 
   // mov rbx, rax
+  // shr rbx, 1 (x64: utilize all 8-byte slots for 16-byte aligned targets)
   // and rbx, (JUMPTABLE_SIZE - 1) * child_ptr_size
   if (tinyinst_.child_ptr_size == 8) {
     tinyinst_.WriteCode(module, MOV_RBXRAX, sizeof(MOV_RBXRAX));
+    tinyinst_.WriteCode(module, SHR_RBX_1, sizeof(SHR_RBX_1));
     tinyinst_.WriteCode(module, AND_RBX, sizeof(AND_RBX));
   } else {
     tinyinst_.WriteCode(module, MOV_EBXEAX, sizeof(MOV_EBXEAX));

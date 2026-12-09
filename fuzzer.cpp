@@ -143,6 +143,7 @@ void Fuzzer::ParseOptions(int argc, char **argv) {
   }
 
   keep_samples_in_memory = GetBinaryOption("-keep_samples_in_memory", argc, argv, true);
+  quiet = GetBinaryOption("-quiet", argc, argv, false);
 
   track_ranges = GetBinaryOption("-track_ranges", argc, argv, false);
 
@@ -245,7 +246,9 @@ void Fuzzer::Run(int argc, char **argv) {
   num_hangs = 0;
   num_samples = 0;
   num_samples_discarded = 0;
-  total_execs = 0;
+  total_execs.store(0, std::memory_order_relaxed);
+  coverage_epoch.store(0, std::memory_order_relaxed);
+  total_fuzzer_offsets.store(0, std::memory_order_relaxed);
 
   ParseOptions(argc, argv);
 
@@ -286,20 +289,23 @@ void Fuzzer::Run(int argc, char **argv) {
     usleep(secs_to_sleep * 1000000);
 #endif
     
-    size_t num_offsets = 0;
-    coverage_mutex.Lock();
-    for(auto iter = fuzzer_coverage.begin(); iter != fuzzer_coverage.end(); iter++) {
-      num_offsets += iter->offsets.size();
-    }
-    coverage_mutex.Unlock();
+    size_t num_offsets = total_fuzzer_offsets.load(std::memory_order_relaxed);
     
-    printf("\nTotal execs: %lld\nUnique samples: %lld (%lld discarded)\nCrashes: %lld (%lld unique)\nHangs: %lld\nOffsets: %zu\nExecs/s: %lld\n", total_execs, num_samples, num_samples_discarded, num_crashes, num_unique_crashes, num_hangs, num_offsets, (total_execs - last_execs) / secs_to_sleep);
-    last_execs = total_execs;
+    uint64_t cur_execs = total_execs.load(std::memory_order_relaxed);
+    printf("\nTotal execs: %lld\nUnique samples: %lld (%lld discarded)\nCrashes: %lld (%lld unique)\nHangs: %lld\nOffsets: %zu\nExecs/s: %lld\n", cur_execs, num_samples, num_samples_discarded, num_crashes, num_unique_crashes, num_hangs, num_offsets, (cur_execs - last_execs) / secs_to_sleep);
+    last_execs = cur_execs;
     
     if (state == FUZZING && dry_run) {
       printf("\nDry run done\n");
       exit(0);
     }
+  }
+}
+
+void Fuzzer::FlushPendingExecs(ThreadContext *tc, bool force) {
+  if (tc->pending_execs && (force || tc->pending_execs >= 64)) {
+    total_execs.fetch_add(tc->pending_execs, std::memory_order_relaxed);
+    tc->pending_execs = 0;
   }
 }
 
@@ -310,8 +316,8 @@ RunResult Fuzzer::RunSampleAndGetCoverage(ThreadContext *tc, Sample *sample, Cov
     sample = &filteredSample;
   }
 
-  // not protected by a mutex but not important to be perfectly accurate
-  total_execs++;
+  tc->pending_execs++;
+  FlushPendingExecs(tc, false);
 
   if (!tc->sampleDelivery->DeliverSample(sample)) {
     WARN("Error delivering sample, retrying with a clean target");
@@ -406,7 +412,8 @@ RunResult Fuzzer::TryReproduceCrash(ThreadContext* tc, Sample* sample, uint32_t 
   RunResult result;
 
   for (int i = 0; i < crash_reproduce_retries; i++) {
-    total_execs++;
+    tc->pending_execs++;
+    FlushPendingExecs(tc, false);
 
     if (!tc->sampleDelivery->DeliverSample(sample)) {
       WARN("Error delivering sample, retrying with a clean target");
@@ -600,24 +607,100 @@ void Fuzzer::MinimizeSample(ThreadContext *tc, Sample *sample, Coverage* stable_
 }
 
 
-int Fuzzer::InterestingSample(ThreadContext *tc, Sample *sample, Coverage *stableCoverage, Coverage *variableCoverage) {
+std::unordered_set<uint64_t>* Fuzzer::GetOrCreateGlobalModCovLocked(const std::string& name) {
+  for (auto& mc : fuzzer_coverage_sets) {
+    if (_stricmp(mc.module_name.c_str(), name.c_str()) == 0) {
+      return &mc.offsets;
+    }
+  }
+  fuzzer_coverage_sets.push_back({name, {}});
+  return &fuzzer_coverage_sets.back().offsets;
+}
+
+void Fuzzer::RebuildFuzzerCoverageLocked() {
+  fuzzer_coverage.clear();
+  fuzzer_coverage.reserve(fuzzer_coverage_sets.size());
+  for (const auto& mc : fuzzer_coverage_sets) {
+    if (mc.offsets.empty()) continue;
+    OffsetSet os;
+    os.insert(mc.offsets.begin(), mc.offsets.end());
+    fuzzer_coverage.push_back(ModuleCoverage(mc.module_name, std::move(os)));
+  }
+}
+
+void Fuzzer::SyncThreadCoverage(ThreadContext* tc) {
+  if (!incremental_coverage) return;
+  size_t cur_epoch = coverage_epoch.load(std::memory_order_acquire);
+  if (tc->coverage_initialized && tc->synced_cov_epoch == cur_epoch) return;
+
+  Coverage to_ignore;
   coverage_mutex.Lock();
-
-  Coverage new_stable_coverage;
-  Coverage new_variable_coverage;
-
-  CoverageDifference(fuzzer_coverage, *stableCoverage, new_stable_coverage);
-  CoverageDifference(fuzzer_coverage, *variableCoverage, new_variable_coverage);
-
-  MergeCoverage(fuzzer_coverage, new_stable_coverage);
-  MergeCoverage(fuzzer_coverage, new_variable_coverage);
-
+  if (!tc->coverage_initialized) {
+    for (const auto& mc : fuzzer_coverage_sets) {
+      if (mc.offsets.empty()) continue;
+      OffsetSet os;
+      os.insert(mc.offsets.begin(), mc.offsets.end());
+      to_ignore.push_back(ModuleCoverage(mc.module_name, std::move(os)));
+    }
+    tc->synced_cov_epoch = coverage_changelog.size();
+    tc->coverage_initialized = true;
+  } else {
+    for (size_t i = tc->synced_cov_epoch; i < coverage_changelog.size(); i++) {
+      if (coverage_changelog[i].origin_thread_id == tc->thread_id) continue;
+      MergeCoverage(to_ignore, coverage_changelog[i].cov);
+    }
+    tc->synced_cov_epoch = coverage_changelog.size();
+  }
   coverage_mutex.Unlock();
 
-  // printf("New stable coverage:\n");
-  // PrintCoverage(new_stable_coverage);
-  // printf("New variable coverage:\n");
-  // PrintCoverage(new_variable_coverage);
+  if (!to_ignore.empty()) {
+    tc->instrumentation->IgnoreCoverage(to_ignore);
+  }
+}
+
+int Fuzzer::InterestingSample(ThreadContext *tc, Sample *sample, Coverage *stableCoverage, Coverage *variableCoverage) {
+  Coverage new_stable_coverage;
+  Coverage new_variable_coverage;
+  Coverage delta_cov;
+  size_t added_count = 0;
+
+  coverage_mutex.Lock();
+  for (const auto& mod : *stableCoverage) {
+    auto* gset = GetOrCreateGlobalModCovLocked(mod.module_name);
+    OffsetSet added_os;
+    for (uint64_t off : mod.offsets) {
+      if (gset->insert(off).second) {
+        added_os.raw().push_back(off);
+        added_count++;
+      }
+    }
+    if (!added_os.empty()) {
+      new_stable_coverage.push_back(ModuleCoverage(mod.module_name, added_os));
+      delta_cov.push_back(ModuleCoverage(mod.module_name, std::move(added_os)));
+    }
+  }
+  for (const auto& mod : *variableCoverage) {
+    auto* gset = GetOrCreateGlobalModCovLocked(mod.module_name);
+    OffsetSet added_os;
+    for (uint64_t off : mod.offsets) {
+      if (gset->insert(off).second) {
+        added_os.raw().push_back(off);
+        added_count++;
+      }
+    }
+    if (!added_os.empty()) {
+      new_variable_coverage.push_back(ModuleCoverage(mod.module_name, added_os));
+      Coverage tmp;
+      tmp.push_back(ModuleCoverage(mod.module_name, std::move(added_os)));
+      MergeCoverage(delta_cov, tmp);
+    }
+  }
+  if (!delta_cov.empty()) {
+    total_fuzzer_offsets.fetch_add(added_count, std::memory_order_relaxed);
+    coverage_changelog.push_back({tc->thread_id, std::move(delta_cov)});
+    coverage_epoch.store(coverage_changelog.size(), std::memory_order_release);
+  }
+  coverage_mutex.Unlock();
 
   *stableCoverage = std::move(new_stable_coverage);
   *variableCoverage = std::move(new_variable_coverage);
@@ -648,17 +731,6 @@ void Fuzzer::SynchronizeAndGetJob(ThreadContext* tc, FuzzerJob* job) {
     }
   }
   
-  // after restoring the state
-  // ignore the previously seen (restored) coverage
-  if(!tc->coverage_initialized) {
-    if(incremental_coverage) {
-      coverage_mutex.Lock();
-      tc->instrumentation->IgnoreCoverage(fuzzer_coverage);
-      coverage_mutex.Unlock();
-    }
-    tc->coverage_initialized = true;
-  }
-
   // sync all_samples_local with all_samples
   if (all_samples.size() > tc->all_samples_local.size()) {
     size_t old_size = tc->all_samples_local.size();
@@ -674,7 +746,7 @@ void Fuzzer::SynchronizeAndGetJob(ThreadContext* tc, FuzzerJob* job) {
     (GetCurTime() > (last_server_update_time_ms + server_update_interval_ms)))
   {
     last_server_update_time_ms = GetCurTime();
-    uint64_t execs_snapshot = total_execs;
+    uint64_t execs_snapshot = total_execs.load(std::memory_order_relaxed);
     queue_mutex.Unlock();
     std::list<Sample *> fetched_samples;
     server_mutex.Lock();
@@ -693,10 +765,11 @@ void Fuzzer::SynchronizeAndGetJob(ThreadContext* tc, FuzzerJob* job) {
         if(!skip_initial_server_sync) {
           server_mutex.Lock();
           coverage_mutex.Lock();
+          RebuildFuzzerCoverageLocked();
           server->ReportNewCoverage(&fuzzer_coverage, NULL);
           coverage_mutex.Unlock();
           last_server_update_time_ms = GetCurTime();
-          server->GetUpdates(server_samples, total_execs);
+          server->GetUpdates(server_samples, total_execs.load(std::memory_order_relaxed));
           server_mutex.Unlock();
         }
         last_server_update_time_ms = GetCurTime();
@@ -848,12 +921,22 @@ void Fuzzer::FuzzJob(ThreadContext* tc, FuzzerJob* job) {
 
   if (track_ranges) tc->mutator->SetRanges(&entry->ranges);
 
-  printf("Fuzzing sample %05lld\n", entry->sample_index);
+  if (!quiet) {
+    uint64_t now_ms = GetCurTime();
+    if (now_ms - tc->last_log_time_ms >= 1000) {
+      tc->last_log_time_ms = now_ms;
+      printf("Fuzzing sample %05lld\n", entry->sample_index);
+    }
+  }
 
   job->discard_sample = false;
 
   Sample mutated_sample;
+  uint32_t round_iter = 0;
   while (1) {
+    if ((round_iter++ & 31) == 0) {
+      SyncThreadCoverage(tc);
+    }
     mutated_sample.Assign(*entry->sample);
     if (!tc->mutator->Mutate(&mutated_sample, tc->prng, tc->all_samples_local)) break;
     if (mutated_sample.size > Sample::max_size) {
@@ -902,6 +985,7 @@ void Fuzzer::FuzzJob(ThreadContext* tc, FuzzerJob* job) {
   if (temp_ctx) {
     delete temp_ctx;
   }
+  FlushPendingExecs(tc, true);
 }
 
 void Fuzzer::ProcessSample(ThreadContext* tc, FuzzerJob* job) {
@@ -919,6 +1003,7 @@ void Fuzzer::ProcessSample(ThreadContext* tc, FuzzerJob* job) {
       WARN("Input sample has no new stable coverage");
     }
   }
+  FlushPendingExecs(tc, true);
 }
 
 void Fuzzer::RunFuzzerThread(ThreadContext *tc) {
@@ -936,9 +1021,11 @@ void Fuzzer::RunFuzzerThread(ThreadContext *tc) {
 #endif
       break;
     case PROCESS_SAMPLE:
+      SyncThreadCoverage(tc);
       ProcessSample(tc, &job);
       break;
     case FUZZ:
+      SyncThreadCoverage(tc);
       FuzzJob(tc, &job);
       break;
     default:
@@ -961,6 +1048,7 @@ void Fuzzer::SaveState(ThreadContext *tc) {
 
   output_mutex.Lock();
   coverage_mutex.Lock();
+  RebuildFuzzerCoverageLocked();
  
   std::string out_file = DirJoin(out_dir, std::string("state.dat"));
   FILE *fp = fopen(out_file.c_str(), "wb");
@@ -970,7 +1058,8 @@ void Fuzzer::SaveState(ThreadContext *tc) {
 
   fwrite(&num_samples, sizeof(num_samples), 1, fp);
   fwrite(&num_samples_discarded, sizeof(num_samples_discarded), 1, fp);
-  fwrite(&total_execs, sizeof(total_execs), 1, fp);
+  uint64_t execs_val = total_execs.load(std::memory_order_relaxed);
+  fwrite(&execs_val, sizeof(execs_val), 1, fp);
 
   WriteCoverageBinary(fuzzer_coverage, fp);
   
@@ -1010,9 +1099,19 @@ void Fuzzer::RestoreState(ThreadContext *tc) {
 
   fread(&num_samples, sizeof(num_samples), 1, fp);
   fread(&num_samples_discarded, sizeof(num_samples_discarded), 1, fp);
-  fread(&total_execs, sizeof(total_execs), 1, fp);
+  uint64_t execs_val = 0;
+  fread(&execs_val, sizeof(execs_val), 1, fp);
+  total_execs.store(execs_val, std::memory_order_relaxed);
  
   ReadCoverageBinary(fuzzer_coverage, fp);
+  fuzzer_coverage_sets.clear();
+  size_t restored_offsets = 0;
+  for (const auto& mod : fuzzer_coverage) {
+    auto* gset = GetOrCreateGlobalModCovLocked(mod.module_name);
+    gset->insert(mod.offsets.begin(), mod.offsets.end());
+    restored_offsets += mod.offsets.size();
+  }
+  total_fuzzer_offsets.store(restored_offsets, std::memory_order_relaxed);
   
   tc->mutator->LoadGlobalState(fp);
 
@@ -1084,6 +1183,7 @@ Fuzzer::ThreadContext *Fuzzer::CreateThreadContext(int argc, char **argv, int th
   tc->minimizer = CreateMinimizer(argc, argv, tc);
   tc->range_tracker = CreateRangeTracker(argc, argv, tc);
   tc->coverage_initialized = false;
+  tc->synced_cov_epoch = 0;
   
   return tc;
 }

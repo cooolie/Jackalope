@@ -21,6 +21,8 @@ limitations under the License.
 #include <vector>
 #include <queue>
 #include <unordered_map>
+#include <unordered_set>
+#include <atomic>
 #include "prng.h"
 #include "mutex.h"
 #include "coverage.h"
@@ -83,11 +85,15 @@ public:
     std::vector<Sample *> all_samples_local;
     
     bool coverage_initialized;
+    size_t synced_cov_epoch = 0;
+    uint64_t pending_execs = 0;
+    uint64_t last_log_time_ms = 0;
 
     ~ThreadContext();
   };
 
   void RunFuzzerThread(ThreadContext *tc);
+  void FlushPendingExecs(ThreadContext *tc, bool force = false);
 
 protected:
 
@@ -192,6 +198,9 @@ protected:
   int InterestingSample(ThreadContext *tc, Sample *sample, Coverage *stableCoverage, Coverage *variableCoverage);
 
   void SynchronizeAndGetJob(ThreadContext* tc, FuzzerJob* job);
+  void SyncThreadCoverage(ThreadContext* tc);
+  void RebuildFuzzerCoverageLocked();
+  std::unordered_set<uint64_t>* GetOrCreateGlobalModCovLocked(const std::string& name);
   void JobDone(FuzzerJob* job);
   void FuzzJob(ThreadContext* tc, FuzzerJob* job);
   void ProcessSample(ThreadContext* tc, FuzzerJob* job);
@@ -202,7 +211,7 @@ protected:
   uint64_t num_samples;
   uint64_t num_samples_discarded;
   uint64_t num_threads;
-  uint64_t total_execs;
+  alignas(64) std::atomic<uint64_t> total_execs{0};
   
   void SaveState(ThreadContext *tc);
   void RestoreState(ThreadContext *tc);
@@ -231,6 +240,18 @@ protected:
   Mutex coverage_mutex;
 
   Coverage fuzzer_coverage;
+  struct GlobalModCov {
+    std::string module_name;
+    std::unordered_set<uint64_t> offsets;
+  };
+  struct CoverageDelta {
+    int origin_thread_id;
+    Coverage cov;
+  };
+  std::vector<GlobalModCov> fuzzer_coverage_sets;
+  std::vector<CoverageDelta> coverage_changelog;
+  std::atomic<size_t> coverage_epoch{0};
+  std::atomic<size_t> total_fuzzer_offsets{0};
 
   Mutex server_mutex;
   CoverageClient *server;
@@ -250,6 +271,7 @@ protected:
   bool minimize_samples;
 
   bool keep_samples_in_memory;
+  bool quiet;
 
   bool track_ranges;
 

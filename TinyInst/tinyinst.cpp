@@ -206,13 +206,17 @@ void TinyInst::FlushDeferredCommits(ModuleInfo *module) {
     if (e > max_off) max_off = e;
   }
   if (max_off > min_off) {
-    RemoteProtect(module->instrumented_code_remote + min_off, max_off - min_off, READWRITE);
+    if (!module->jit_rwx) {
+      RemoteProtect(module->instrumented_code_remote + min_off, max_off - min_off, READWRITE);
+    }
     for (const auto &patch : deferred_commits) {
       RemoteWrite(module->instrumented_code_remote + patch.first,
                   module->instrumented_code_local + patch.first,
                   patch.second);
     }
-    RemoteProtect(module->instrumented_code_remote + min_off, max_off - min_off, READEXECUTE);
+    if (!module->jit_rwx) {
+      RemoteProtect(module->instrumented_code_remote + min_off, max_off - min_off, READEXECUTE);
+    }
   }
   deferred_commits.clear();
 }
@@ -389,8 +393,14 @@ bool TinyInst::HandleIndirectJMPBreakpoint(void *address) {
   // if it's a global indirect, list head must be calculated from target
   // otherwise it's a per-callsite indirect and the list head was set earlier
   if (global_indirect) {
+#ifdef ARM64
     list_head_offset = module->jumptable_offset +
-                       original_address & ((JUMPTABLE_SIZE - 1) * child_ptr_size);
+                       (original_address & ((JUMPTABLE_SIZE - 1) * child_ptr_size));
+#else
+    size_t hash_addr = (child_ptr_size == 8) ? (original_address >> 1) : original_address;
+    list_head_offset = module->jumptable_offset +
+                       (hash_addr & ((JUMPTABLE_SIZE - 1) * child_ptr_size));
+#endif
   }
 
   size_t translated_address;
@@ -966,16 +976,32 @@ void TinyInst::InstrumentModule(ModuleInfo *module) {
     FATAL("Error allocating local code buffer\n");
   }
 
+  module->jit_rwx = false;
+  MemoryProtection code_prot = rwx_jit ? READWRITEEXECUTE : READEXECUTE;
   module->instrumented_code_remote =
 #ifdef ARM64
     (char *)RemoteAllocate(module->instrumented_code_size,
-                           READEXECUTE);
+                           code_prot);
 #else
     (char *)RemoteAllocateNear((uint64_t)module->min_address,
                                (uint64_t)module->max_address,
                                module->instrumented_code_size,
-                               READEXECUTE);
+                               code_prot);
 #endif
+  if (module->instrumented_code_remote && rwx_jit) {
+    module->jit_rwx = true;
+  } else if (!module->instrumented_code_remote && rwx_jit) {
+#ifdef ARM64
+    module->instrumented_code_remote =
+        (char *)RemoteAllocate(module->instrumented_code_size, READEXECUTE);
+#else
+    module->instrumented_code_remote =
+        (char *)RemoteAllocateNear((uint64_t)module->min_address,
+                                   (uint64_t)module->max_address,
+                                   module->instrumented_code_size,
+                                   READEXECUTE);
+#endif
+  }
 
   if (!module->instrumented_code_remote) {
 #ifdef __APPLE__
@@ -1397,6 +1423,11 @@ void TinyInst::Init(int argc, char **argv) {
   }
 
   generate_unwind = GetBinaryOption("-generate_unwind", argc, argv, false);
+#if defined(WIN32) || defined(_WIN32) || defined(__WIN32)
+  rwx_jit = GetBinaryOption("-rwx_jit", argc, argv, true);
+#else
+  rwx_jit = GetBinaryOption("-rwx_jit", argc, argv, false);
+#endif
 
   // if patch_return_addresses is on, disable generate_unwind
   // regardless of the flag

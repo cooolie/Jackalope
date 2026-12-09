@@ -25,7 +25,8 @@ limitations under the License.
 
 class BinaryFuzzer : public Fuzzer {
   Mutator *CreateMutator(int argc, char **argv, ThreadContext *tc) override;
-  bool TrackHotOffsets() override { return true; }
+  bool TrackHotOffsets() override { return track_hot_offsets; }
+  bool track_hot_offsets = false;
 };
 
 Mutator * BinaryFuzzer::CreateMutator(int argc, char **argv, ThreadContext *tc) {
@@ -41,6 +42,7 @@ Mutator * BinaryFuzzer::CreateMutator(int argc, char **argv, ThreadContext *tc) 
   bool deterministic_only = GetBinaryOption("-deterministic_only",
                                             argc, argv,
                                             false);
+  track_hot_offsets = (use_deterministic_mutations || deterministic_only);
 
   int nrounds = GetIntOption("-iterations_per_round", argc, argv, 1000);
 
