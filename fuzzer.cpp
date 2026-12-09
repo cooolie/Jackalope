@@ -1737,6 +1737,14 @@ void Fuzzer::AdjustSamplePriority(ThreadContext *tc, SampleQueueEntry *entry, in
       double penalty = entry->avg_exec_us / base_us;
       if (penalty < 0.25) penalty = 0.25;
       if (penalty > 4.0) penalty = 4.0;
+      if (entry->num_newcoverage > 0) {
+        double yield = (double)entry->num_newcoverage / (double)(entry->num_runs + 32);
+        double boost = 1.0 / (1.0 + yield * 16.0);
+        if (boost < 0.5) boost = 0.5;
+        penalty *= boost;
+      } else if (entry->num_runs > 1000) {
+        penalty *= 1.35;
+      }
       entry->priority -= penalty;
     } else {
       entry->priority--;

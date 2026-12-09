@@ -474,21 +474,24 @@ bool TinyInst::HandleIndirectJMPBreakpoint(void *address) {
     auto ic_iter = module->br_ic_populate.find((size_t)address);
     if (ic_iter != module->br_ic_populate.end()) {
       InlineCacheInfo &ic = ic_iter->second;
-      if (ic.populated_count >= 2) {
+      uint8_t max_slots = ic.max_slots ? ic.max_slots : 2;
+      if (ic.populated_count >= max_slots) {
         // Another thread in a multithreaded target already patched 0xCC -> 0x53
         SetRegister(ARCH_PC, (size_t)address);
         return true;
       }
 
       size_t original_address = GetRegister(ORIG_ADDR_REG);
-      if (ic.populated_count == 1 && ic.populated_orig[0] == original_address) {
-        size_t continue_address = (size_t)module->instrumented_code_remote + ic.ic_hit_offset[0];
-        ModuleInfo *tm = GetModule(original_address);
-        if (tm) {
-          continue_address = unwind_generator->MaybeRedirectExecution(tm, continue_address);
+      for (uint8_t i = 0; i < ic.populated_count; i++) {
+        if (ic.populated_orig[i] == original_address) {
+          size_t continue_address = (size_t)module->instrumented_code_remote + ic.ic_hit_offset[i];
+          ModuleInfo *tm = GetModule(original_address);
+          if (tm) {
+            continue_address = unwind_generator->MaybeRedirectExecution(tm, continue_address);
+          }
+          SetRegister(ARCH_PC, continue_address);
+          return true;
         }
-        SetRegister(ARCH_PC, continue_address);
-        return true;
       }
 
       uint8_t slot = ic.populated_count;
@@ -509,8 +512,8 @@ bool TinyInst::HandleIndirectJMPBreakpoint(void *address) {
         size_t jmp_end_remote = (size_t)module->instrumented_code_remote + ic.ic_jmp_disp_offset[slot] + 4;
         int64_t rel = (int64_t)target_addr - (int64_t)jmp_end_remote;
         if (llabs(rel) <= 0x7FFFFFFF) {
-          if (slot == 1) {
-            // Second and final slot: patch 0xCC -> 0x53 (push rbx) so 3rd+ targets hit global jumptable
+          if (slot + 1 >= max_slots) {
+            // Final slot: patch 0xCC -> 0x53 (push rbx) so overflow targets hit global jumptable
             module->instrumented_code_local[ic.ic_miss_offset] = 0x53;
             CommitCode(module, ic.ic_miss_offset, 1);
           }
@@ -530,12 +533,15 @@ bool TinyInst::HandleIndirectJMPBreakpoint(void *address) {
           if (target_module == module) {
             uint32_t target_rva = (uint32_t)(original_address - module->min_address);
             KnownICTargets &known = module->known_ic_targets[ic.callsite_rva];
-            if (known.count == 0) {
-              known.rva[0] = target_rva;
-              known.count = 1;
-            } else if (known.count == 1 && known.rva[0] != target_rva) {
-              known.rva[1] = target_rva;
-              known.count = 2;
+            bool exists = false;
+            for (uint8_t k = 0; k < known.count; k++) {
+              if (known.rva[k] == target_rva) {
+                exists = true;
+                break;
+              }
+            }
+            if (!exists && known.count < max_slots && known.count < MAX_IC_SLOTS) {
+              known.rva[known.count++] = target_rva;
             }
             if (ic.preserve_flags) {
               module->known_indirect_rvas.insert(target_rva);
@@ -556,7 +562,7 @@ bool TinyInst::HandleIndirectJMPBreakpoint(void *address) {
       // Cross-module or out-of-range: re-execute at ic_miss (now `push rbx`) into global jumptable
       module->instrumented_code_local[ic.ic_miss_offset] = 0x53;
       CommitCode(module, ic.ic_miss_offset, 1);
-      ic.populated_count = 2;
+      ic.populated_count = max_slots;
       SetRegister(ARCH_PC, (size_t)address);
       return true;
     }

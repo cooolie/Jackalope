@@ -125,6 +125,25 @@
 | **`litecov_vp9`**（固定单种子，1 线程，1000 iters） | `2.586s` (`386.6 /s`) | **`1.952s` (`512.4 /s`)** | 吞吐 **+32.5%** |
 | **`litecov_gdi`**（固定单种子，1 线程，300 iters） | `4.164s` (`72.0 /s`) | **`1.919s` (`156.4 /s`)** | 吞吐 **+117.2% (2.17x)** |
 
+### 阶段十：P18–P20 扁平 `basic_blocks`、冷区 4-entry PIC 与产出率感知调度（含 Warbird/SMC 修复）
+- **P18：`FlatU32Map` 开放寻址扁平哈希表**（`TinyInst/tinyinst.h`）：
+  - 替换 `ModuleInfo::basic_blocks`（原 `std::unordered_map<uint32_t, uint32_t>`），消除 JIT 翻译与高频重启时的节点堆分配与指针追逐，`clear()` 保留容量跨重启复用。
+- **P19：冷区 4-entry 多态内联缓存（PIC）**（`TinyInst/tinyinst.h/.cpp`、`TinyInst/arch/x86/x86_assembler.cpp`）：
+  - 热路径保持 ~23B 不变，冷区扩展至 128B（支持 4 槽 `call rel32` 保真 RSB，并跨重启预填充最多 4 个目标），进一步减少 VP9/COM 多态间接调用的 RSB 污染与全局查表回退。
+- **P20：产出率感知自适应调度**（`fuzzer.cpp`）：
+  - `AdjustSamplePriority` 结合 `num_newcoverage / (num_runs + 32)` 动态调节优先级衰减（高产种子最多 0.5x 衰减，长期零产种子 1.35x 加速轮转），不改变 `state.dat` 格式、100% 兼容 `-resume`。
+- **Warbird / SMC 延迟重翻译修复**（`TinyInst/arch/x86/x86_assembler.cpp`、`TinyInst/tinyinst.h/.cpp`）：
+  - x64 下拒绝非规范 `moffs64` 与 `RING0` 特权指令，命中断点时 `RemoteRead` 对比实时内存，确认运行时解密后刷新快照、重翻译并原地修补 `jmp rel32`，消除 `wmvdecod.dll` 5/5 误报崩溃（降至 0/5）且零性能回退。
+
+#### 最终全链路对比（`ba76cac` 基线 vs **P11–P20 终版**，全部 0 崩溃）
+| 基准场景 | 基线 (`ba76cac`) | **P11–P20 终版** | 提升幅度 |
+|---|---:|---:|---|
+| **`run_gdi_fuzz.bat -metafile_crossover_pct 35 -resume`**（90s，1 线程） | `+3,335` execs (`37.1 /s`) · `+1` offset | **`+10,184` execs (`113.2 /s`)** · **`+117` offsets** · `+7` samples | 吞吐 **+205.4% (3.05x)** |
+| **`vp9_4t_i500`**（高频重启 `-iterations 500`，4 线程，20s） | `27,644` execs (`1,382 /s`) · `5,958` offsets | **`47,242` execs (`2,362 /s`)** · **`7,986` offsets** | 吞吐 **+70.9% (1.71x)**，覆盖 **+34.0%** |
+| **`litecov_gdi`**（固定单种子 `sample_00000`，1 线程，300 iters） | `4.164s` (`72.0 /s`) | **`1.825s` (`164.4 /s`)** | 吞吐 **+128.3% (2.28x)** |
+| **`litecov_vp9`**（固定单种子 `01_vp9_8bit.ivf`，1 线程，1000 iters） | `2.586s` (`386.6 /s`) | **`1.998s` (`500.6 /s`)** | 吞吐 **+29.5%** |
+| **`test_4t` 256KB 大样本**（4 线程，15s） | `182,534` execs (`12,168 /s`) | **`320,020` execs (`21,334 /s`)** | 吞吐 **+75.3% (1.75x)** |
+
 ---
 
 ## 3. 新增与变更的命令行选项

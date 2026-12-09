@@ -654,6 +654,7 @@ void X86Assembler::InstrumentGlobalIndirect(ModuleInfo *module,
       ic_info.callsite_rva = callsite_rva;
       ic_info.preserve_flags = !use_icall_fast;
       ic_info.populated_count = pre_count;
+      ic_info.max_slots = 2;
       module->br_ic_populate[ic_miss_remote] = ic_info;
     }
     return;
@@ -731,21 +732,22 @@ void X86Assembler::InstrumentGlobalIndirectCallDirect(
     const char *return_address,
     std::vector<char *> *queue,
     std::vector<std::pair<uint32_t, uint32_t>> *offset_fixes) {
-  // Cold block layout (72 bytes, 8-byte aligned at back of JIT buffer):
-  // +0x00: cmp rax, [rip + cold_slot1] (7B)
-  // +0x07: jne short +0x0B -> +0x14    (2B)
-  // +0x09 (ic_hit[1]): pop rax (1B); call rel32(trans1) (5B); jmp rel32(after_ic) (5B)
-  // +0x14 (ic_miss): int3/push rbx (1B); stack shuffle + lea rbx,[rip+after_ic] + jmp jt_icall_dispatch (31B)
-  // +0x33..+0x37: nop pad (5B)
-  // +0x38 (cold_slot0): uint64_t pre_orig[0]
-  // +0x40 (cold_slot1): uint64_t pre_orig[1]
-  size_t cold_base = tinyinst_.AllocateColdCode(module, 0x48);
+  // Cold block layout (128 bytes = 0x80, 8-byte aligned at back of JIT buffer):
+  // Slots 1, 2, 3 at +0x00, +0x14, +0x28 (each 0x14 = 20B):
+  //   +0x00: cmp rax, [rip + cold_slot[k]] (7B)
+  //   +0x07: jne short +0x0B -> next slot / ic_miss (2B)
+  //   +0x09 (ic_hit[k]): pop rax (1B); call rel32(trans[k]) (5B); jmp rel32(after_ic) (5B)
+  // +0x3C (ic_miss): int3/push rbx (1B); stack shuffle + lea rbx,[rip+after_ic] + jmp jt_icall_dispatch (31B -> +0x5B)
+  // +0x5B..+0x5F: nop pad (5B)
+  // +0x60..+0x7F: cold_slot[0..3] (4 * 8B = 32B)
+  size_t cold_base = tinyinst_.AllocateColdCode(module, 0x80);
   unsigned char *cold = (unsigned char *)module->instrumented_code_local + cold_base;
-  memset(cold, 0x90, 0x48);
+  memset(cold, 0x90, 0x80);
 
-  size_t ic_orig_slot_offset[2] = { cold_base + 0x38, cold_base + 0x40 };
-  size_t ic_hit_offset[2];
-  size_t ic_jmp_disp_offset[2];
+  size_t ic_orig_slot_offset[MAX_IC_SLOTS] = {
+      cold_base + 0x60, cold_base + 0x68, cold_base + 0x70, cold_base + 0x78};
+  size_t ic_hit_offset[MAX_IC_SLOTS];
+  size_t ic_jmp_disp_offset[MAX_IC_SLOTS];
 
   // Hot path: push rax; mov rax, [target]; cmp rax, [rip+cold_slot0]; jne cold_check1; pop rax; call trans0; (fallthrough!)
   tinyinst_.WriteCode(module, PUSH_A, sizeof(PUSH_A));
@@ -772,27 +774,32 @@ void X86Assembler::InstrumentGlobalIndirectCallDirect(
   size_t after_ic_remote = tinyinst_.GetCurrentInstrumentedAddress(module);
   tinyinst_.OnReturnAddress(module, (size_t)return_address, after_ic_remote);
 
-  // Populate cold block (+0x00: slot 1 check & call)
-  memcpy(cold + 0x00, CMP_RAX, sizeof(CMP_RAX));
-  *(int32_t *)(cold + 0x03) = (int32_t)(0x40 - 0x07);
-  cold[0x07] = 0x75;  // jne short
-  cold[0x08] = 0x0B;  // +11 -> +0x14 (cold_ic_miss)
-  ic_hit_offset[1] = cold_base + 0x09;
-  cold[0x09] = 0x58;  // pop rax
-  memcpy(cold + 0x0A, CALL, sizeof(CALL));
-  ic_jmp_disp_offset[1] = cold_base + 0x0B;
-  size_t cold_ret_site_remote = (size_t)module->instrumented_code_remote + cold_base + 0x0F;
-  tinyinst_.OnReturnAddress(module, (size_t)return_address, cold_ret_site_remote);
-  cold[0x0F] = 0xE9;  // jmp rel32(after_ic)
-  *(int32_t *)(cold + 0x10) = (int32_t)((int64_t)after_ic_offset - (int64_t)(cold_base + 0x14));
+  // Populate cold slots 1, 2, 3 (each 0x14 bytes, RSB-balanced call rel32)
+  for (int slot = 1; slot < MAX_IC_SLOTS; slot++) {
+    size_t s_off = (size_t)(slot - 1) * 0x14;
+    size_t slot_data_rel = 0x60 + (size_t)slot * 8;
+    memcpy(cold + s_off + 0x00, CMP_RAX, sizeof(CMP_RAX));
+    *(int32_t *)(cold + s_off + 0x03) = (int32_t)((int64_t)slot_data_rel - (int64_t)(s_off + 0x07));
+    cold[s_off + 0x07] = 0x75;  // jne short
+    cold[s_off + 0x08] = 0x0B;  // +11 -> next slot or +0x3C (cold_ic_miss)
+    ic_hit_offset[slot] = cold_base + s_off + 0x09;
+    cold[s_off + 0x09] = 0x58;  // pop rax
+    memcpy(cold + s_off + 0x0A, CALL, sizeof(CALL));
+    ic_jmp_disp_offset[slot] = cold_base + s_off + 0x0B;
+    size_t cold_ret_site_remote = (size_t)module->instrumented_code_remote + cold_base + s_off + 0x0F;
+    tinyinst_.OnReturnAddress(module, (size_t)return_address, cold_ret_site_remote);
+    cold[s_off + 0x0F] = 0xE9;  // jmp rel32(after_ic)
+    *(int32_t *)(cold + s_off + 0x10) =
+        (int32_t)((int64_t)after_ic_offset - (int64_t)(cold_base + s_off + 0x14));
+  }
 
   // Pre-populate slots from previous runs if available
   uint32_t callsite_rva = (uint32_t)(instruction_address - module->min_address);
-  uint64_t pre_orig[2] = {0, 0};
+  uint64_t pre_orig[MAX_IC_SLOTS] = {0, 0, 0, 0};
   uint8_t pre_count = 0;
   auto known_it = module->known_ic_targets.find(callsite_rva);
   if (known_it != module->known_ic_targets.end()) {
-    for (uint8_t i = 0; i < known_it->second.count && pre_count < 2; i++) {
+    for (uint8_t i = 0; i < known_it->second.count && pre_count < MAX_IC_SLOTS; i++) {
       uint32_t rva = known_it->second.rva[i];
       auto bb_it = module->basic_blocks.find(rva);
       if (bb_it != module->basic_blocks.end()) {
@@ -808,27 +815,28 @@ void X86Assembler::InstrumentGlobalIndirectCallDirect(
     }
   }
 
-  // Populate cold_ic_miss (+0x14) and slots (+0x38, +0x40)
-  size_t ic_miss_offset = cold_base + 0x14;
+  // Populate cold_ic_miss (+0x3C) and slots (+0x60..+0x7F)
+  size_t ic_miss_offset = cold_base + 0x3C;
   size_t ic_miss_remote = (size_t)module->instrumented_code_remote + ic_miss_offset;
-  cold[0x14] = (pre_count == 2) ? 0x53 : 0xCC;  // push rbx or int3
-  memcpy(cold + 0x15, PUSH_RSP_MEM, sizeof(PUSH_RSP_MEM));       // 3B -> 0x18
-  memcpy(cold + 0x18, MOV_RBX_RSP16, sizeof(MOV_RBX_RSP16));     // 5B -> 0x1D
-  memcpy(cold + 0x1D, MOV_RSP8_RBX, sizeof(MOV_RSP8_RBX));       // 5B -> 0x22
-  memcpy(cold + 0x22, LEA_RBX_RIP, sizeof(LEA_RBX_RIP));         // 7B -> 0x29
-  *(int32_t *)(cold + 0x25) = (int32_t)((int64_t)after_ic_offset - (int64_t)(cold_base + 0x29));
-  memcpy(cold + 0x29, MOV_RSP16_RBX, sizeof(MOV_RSP16_RBX));     // 5B -> 0x2E
-  cold[0x2E] = 0xE9;                                             // 5B -> 0x33
-  *(int32_t *)(cold + 0x2F) = (int32_t)((int64_t)module->jt_icall_dispatch_offset - (int64_t)(cold_base + 0x33));
+  cold[0x3C] = (pre_count == MAX_IC_SLOTS) ? 0x53 : 0xCC;  // push rbx or int3
+  memcpy(cold + 0x3D, PUSH_RSP_MEM, sizeof(PUSH_RSP_MEM));       // 3B -> 0x40
+  memcpy(cold + 0x40, MOV_RBX_RSP16, sizeof(MOV_RBX_RSP16));     // 5B -> 0x45
+  memcpy(cold + 0x45, MOV_RSP8_RBX, sizeof(MOV_RSP8_RBX));       // 5B -> 0x4A
+  memcpy(cold + 0x4A, LEA_RBX_RIP, sizeof(LEA_RBX_RIP));         // 7B -> 0x51
+  *(int32_t *)(cold + 0x4D) = (int32_t)((int64_t)after_ic_offset - (int64_t)(cold_base + 0x51));
+  memcpy(cold + 0x51, MOV_RSP16_RBX, sizeof(MOV_RSP16_RBX));     // 5B -> 0x56
+  cold[0x56] = 0xE9;                                             // 5B -> 0x5B
+  *(int32_t *)(cold + 0x57) = (int32_t)((int64_t)module->jt_icall_dispatch_offset - (int64_t)(cold_base + 0x5B));
 
-  *(uint64_t *)(cold + 0x38) = pre_orig[0];
-  *(uint64_t *)(cold + 0x40) = pre_orig[1];
-  tinyinst_.CommitCode(module, cold_base, 0x48);
+  for (int slot = 0; slot < MAX_IC_SLOTS; slot++) {
+    *(uint64_t *)(cold + 0x60 + (size_t)slot * 8) = pre_orig[slot];
+  }
+  tinyinst_.CommitCode(module, cold_base, 0x80);
 
-  if (pre_count < 2) {
+  if (pre_count < MAX_IC_SLOTS) {
     InlineCacheInfo ic_info;
     ic_info.ic_miss_offset = ic_miss_offset;
-    for (int slot = 0; slot < 2; slot++) {
+    for (int slot = 0; slot < MAX_IC_SLOTS; slot++) {
       ic_info.ic_hit_offset[slot] = ic_hit_offset[slot];
       ic_info.ic_jmp_disp_offset[slot] = ic_jmp_disp_offset[slot];
       ic_info.ic_orig_slot_offset[slot] = ic_orig_slot_offset[slot];
@@ -837,6 +845,7 @@ void X86Assembler::InstrumentGlobalIndirectCallDirect(
     ic_info.callsite_rva = callsite_rva;
     ic_info.preserve_flags = false;
     ic_info.populated_count = pre_count;
+    ic_info.max_slots = MAX_IC_SLOTS;
     module->br_ic_populate[ic_miss_remote] = ic_info;
   }
 

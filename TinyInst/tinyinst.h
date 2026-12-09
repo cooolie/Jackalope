@@ -294,19 +294,121 @@ struct IndirectBreakpoinInfo {
 #endif
 };
 
+constexpr uint8_t MAX_IC_SLOTS = 4;
+
+// Open-addressing flat hash map for uint32_t -> uint32_t (basic_blocks RVA -> JIT offset).
+// Eliminates per-node heap allocations and pointer chasing during JIT translation & restarts.
+class FlatU32Map {
+ public:
+  struct Entry {
+    uint32_t first;
+    uint32_t second;
+  };
+
+  static constexpr uint32_t EMPTY_KEY = 0xFFFFFFFFu;
+  static constexpr uint32_t TOMB_KEY  = 0xFFFFFFFEu;
+
+  Entry *find(uint32_t key) {
+    if (table_.empty() || key >= TOMB_KEY) return end();
+    size_t mask = table_.size() - 1;
+    size_t idx = hash(key) & mask;
+    while (true) {
+      uint32_t k = table_[idx].first;
+      if (k == key) return &table_[idx];
+      if (k == EMPTY_KEY) return end();
+      idx = (idx + 1) & mask;
+    }
+  }
+
+  Entry *end() { return nullptr; }
+
+  void insert(const std::pair<uint32_t, uint32_t> &kv) {
+    if (kv.first >= TOMB_KEY) return;
+    if (table_.empty() || (used_ + 1) * 10 >= table_.size() * 7) {
+      rehash(table_.empty() ? 1024 : table_.size() * 2);
+    }
+    size_t mask = table_.size() - 1;
+    size_t idx = hash(kv.first) & mask;
+    size_t first_tomb = (size_t)-1;
+    while (true) {
+      uint32_t k = table_[idx].first;
+      if (k == kv.first) return;
+      if (k == EMPTY_KEY) {
+        size_t dst = (first_tomb != (size_t)-1) ? first_tomb : idx;
+        table_[dst] = {kv.first, kv.second};
+        if (first_tomb == (size_t)-1) used_++;
+        size_++;
+        return;
+      }
+      if (k == TOMB_KEY && first_tomb == (size_t)-1) {
+        first_tomb = idx;
+      }
+      idx = (idx + 1) & mask;
+    }
+  }
+
+  void erase(uint32_t key) {
+    Entry *e = find(key);
+    if (e) {
+      e->first = TOMB_KEY;
+      size_--;
+    }
+  }
+
+  void clear() {
+    if (!table_.empty()) {
+      for (auto &e : table_) e.first = EMPTY_KEY;
+    }
+    size_ = 0;
+    used_ = 0;
+  }
+
+ private:
+  static inline uint32_t hash(uint32_t k) {
+    k ^= k >> 16;
+    k *= 0x7feb352du;
+    k ^= k >> 15;
+    return k;
+  }
+
+  void rehash(size_t new_cap) {
+    std::vector<Entry> old = std::move(table_);
+    table_.assign(new_cap, {EMPTY_KEY, 0});
+    size_ = 0;
+    used_ = 0;
+    size_t mask = new_cap - 1;
+    for (const auto &e : old) {
+      if (e.first < TOMB_KEY) {
+        size_t idx = hash(e.first) & mask;
+        while (table_[idx].first != EMPTY_KEY) {
+          idx = (idx + 1) & mask;
+        }
+        table_[idx] = e;
+        size_++;
+        used_++;
+      }
+    }
+  }
+
+  std::vector<Entry> table_;
+  size_t size_ = 0;
+  size_t used_ = 0;
+};
+
 struct InlineCacheInfo {
   size_t ic_miss_offset;
-  size_t ic_hit_offset[2];
-  size_t ic_jmp_disp_offset[2];
-  size_t ic_orig_slot_offset[2];
-  size_t populated_orig[2];
+  size_t ic_hit_offset[MAX_IC_SLOTS];
+  size_t ic_jmp_disp_offset[MAX_IC_SLOTS];
+  size_t ic_orig_slot_offset[MAX_IC_SLOTS];
+  size_t populated_orig[MAX_IC_SLOTS];
   uint32_t callsite_rva;
   bool preserve_flags;
   uint8_t populated_count;
+  uint8_t max_slots;
 };
 
 struct KnownICTargets {
-  uint32_t rva[2] = {0, 0};
+  uint32_t rva[MAX_IC_SLOTS] = {0, 0, 0, 0};
   uint8_t count = 0;
 };
 
@@ -339,7 +441,7 @@ class ModuleInfo {
   void *instrumented_code_shm_handle = NULL;
   bool jit_shared = false;
 
-  std::unordered_map<uint32_t, uint32_t> basic_blocks;
+  FlatU32Map basic_blocks;
 
   // instrumented address to original address
   std::map<size_t, size_t> address_map;
