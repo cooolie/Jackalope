@@ -114,49 +114,105 @@ void WinUnwindGenerator::OnModuleInstrumented(ModuleInfo* module) {
   // read the entire image
   // TODO (ifratric) can this fail for some modules?
   size_t image_size = module->max_address - module->min_address;
-  BYTE* modulebuf = (BYTE*)malloc(image_size);
-  tinyinst_.RemoteRead((void *)module->min_address, modulebuf, image_size);
+  auto cache_it = unwind_cache.find(module->module_name);
+  if (cache_it != unwind_cache.end() && cache_it->second.image_size == image_size) {
+    const CachedUnwindModule& cm = cache_it->second;
+    unwind_data->unwind_infos.reserve(cm.unwinds.size());
+    for (const auto& cu : cm.unwinds) {
+      UnwindInfo* ui = new UnwindInfo;
+      ui->version_flags = cu.version_flags;
+      ui->prolog_size = cu.prolog_size;
+      ui->frame_register = cu.frame_register;
+      ui->unwind_codes = cu.unwind_codes;
+      ui->handler = cu.handler_rva ? (module->min_address + cu.handler_rva) : 0;
+      ui->handler_data = cu.handler_data_rva ? (module->min_address + cu.handler_data_rva) : 0;
+      ui->translated_offset = 0;
+      unwind_data->unwind_infos[cu.offset] = ui;
+    }
+    for (uint32_t hrva : cm.handler_rvas) {
+      unwind_data->handlers.insert(module->min_address + hrva);
+    }
+    unwind_data->original_function_infos.reserve(cm.funcs.size());
+    for (const auto& cf : cm.funcs) {
+      FunctionInfo* fi = new FunctionInfo;
+      fi->function_start = module->min_address + cf.start_rva;
+      fi->function_end = module->min_address + cf.end_rva;
+      fi->function_info_addr = module->min_address + cf.func_info_rva;
+      auto uit = unwind_data->unwind_infos.find(cf.unwind_offset);
+      fi->unwind_info = (uit != unwind_data->unwind_infos.end()) ? uit->second : NULL;
+      unwind_data->original_function_infos.push_back(fi);
+    }
+  } else {
+    BYTE* modulebuf = (BYTE*)malloc(image_size);
+    tinyinst_.RemoteRead((void *)module->min_address, modulebuf, image_size);
 
-  DWORD exception_table_offset;
-  DWORD exception_table_size;
-  if (!GetExceptionTableOffsetAndSize((char*)modulebuf, &exception_table_offset, &exception_table_size)) {
-    FATAL("Error getting exception table");
-  }
-  if ((size_t)exception_table_offset + exception_table_size > image_size) {
-    FATAL("Exception table out of bounds");
-  }
-  if (exception_table_size % (3 * sizeof(DWORD))) {
-    FATAL("Incorrect exception table format?");
-  }
+    DWORD exception_table_offset;
+    DWORD exception_table_size;
+    if (!GetExceptionTableOffsetAndSize((char*)modulebuf, &exception_table_offset, &exception_table_size)) {
+      FATAL("Error getting exception table");
+    }
+    if ((size_t)exception_table_offset + exception_table_size > image_size) {
+      FATAL("Exception table out of bounds");
+    }
+    if (exception_table_size % (3 * sizeof(DWORD))) {
+      FATAL("Incorrect exception table format?");
+    }
 
-  DWORD* exception_table = (DWORD*)(modulebuf + exception_table_offset);
-  DWORD* exception_table_end = (DWORD*)(modulebuf + exception_table_offset + exception_table_size);
+    DWORD* exception_table = (DWORD*)(modulebuf + exception_table_offset);
+    DWORD* exception_table_end = (DWORD*)(modulebuf + exception_table_offset + exception_table_size);
 
-  DWORD function_start;
-  DWORD function_end;
-  DWORD unwind_info_offset;
+    DWORD function_start;
+    DWORD function_end;
+    DWORD unwind_info_offset;
 
-  while (exception_table < exception_table_end) {
-    size_t function_info_addr = module->min_address + ((BYTE *)exception_table - modulebuf);
+    CachedUnwindModule cm;
+    cm.image_size = image_size;
+    while (exception_table < exception_table_end) {
+      uint32_t func_info_rva = (uint32_t)((BYTE *)exception_table - modulebuf);
+      size_t function_info_addr = module->min_address + func_info_rva;
 
-    function_start = *exception_table; exception_table++;
-    function_end = *exception_table; exception_table++;
-    unwind_info_offset = *exception_table; exception_table++;
+      function_start = *exception_table; exception_table++;
+      function_end = *exception_table; exception_table++;
+      unwind_info_offset = *exception_table; exception_table++;
 
-    if (function_start >= function_end) continue;
+      if (function_start >= function_end) continue;
 
-    UnwindInfo* unwind_info = ReadUnwindInfo(module, modulebuf, image_size, unwind_info_offset);
+      UnwindInfo* unwind_info = ReadUnwindInfo(module, modulebuf, image_size, unwind_info_offset);
 
-    FunctionInfo *new_info = new FunctionInfo;
+      FunctionInfo *new_info = new FunctionInfo;
 
-    new_info->function_start = module->min_address + function_start;
-    new_info->function_end = module->min_address + function_end;
+      new_info->function_start = module->min_address + function_start;
+      new_info->function_end = module->min_address + function_end;
 
-    new_info->function_info_addr = function_info_addr;
+      new_info->function_info_addr = function_info_addr;
 
-    new_info->unwind_info = unwind_info;
+      new_info->unwind_info = unwind_info;
 
-    unwind_data->original_function_infos.push_back(new_info);
+      unwind_data->original_function_infos.push_back(new_info);
+      cm.funcs.push_back({function_start, function_end, func_info_rva, unwind_info_offset});
+    }
+
+    cm.unwinds.reserve(unwind_data->unwind_infos.size());
+    for (const auto& kv : unwind_data->unwind_infos) {
+      UnwindInfo* ui = kv.second;
+      if (!ui) continue;
+      CachedUnwindInfo cu;
+      cu.offset = kv.first;
+      cu.version_flags = ui->version_flags;
+      cu.prolog_size = ui->prolog_size;
+      cu.frame_register = ui->frame_register;
+      cu.unwind_codes = ui->unwind_codes;
+      cu.handler_rva = ui->handler ? (uint32_t)(ui->handler - module->min_address) : 0;
+      cu.handler_data_rva = ui->handler_data ? (uint32_t)(ui->handler_data - module->min_address) : 0;
+      cm.unwinds.push_back(std::move(cu));
+    }
+    cm.handler_rvas.reserve(unwind_data->handlers.size());
+    for (size_t h : unwind_data->handlers) {
+      cm.handler_rvas.push_back((uint32_t)(h - module->min_address));
+    }
+    unwind_cache[module->module_name] = std::move(cm);
+
+    free(modulebuf);
   }
 
   size_t code_size_before = module->instrumented_code_allocated;
@@ -171,8 +227,6 @@ void WinUnwindGenerator::OnModuleInstrumented(ModuleInfo* module) {
 
   size_t code_size_after = module->instrumented_code_allocated;
   tinyinst_.CommitCode(module, code_size_before, (code_size_after - code_size_before));
-
-  free(modulebuf);
 }
 
 UnwindInfo* WinUnwindGenerator::ReadUnwindInfo(ModuleInfo* module, unsigned char* modulebuf, size_t image_size, uint32_t unwind_info_offset) {

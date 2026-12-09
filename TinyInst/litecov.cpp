@@ -25,6 +25,8 @@ ModuleCovData::ModuleCovData() { ClearInstrumentationData(); }
 // does not clear collected coverage and ignore coverage
 void ModuleCovData::ClearInstrumentationData() {
   coverage_buffer_remote = NULL;
+  coverage_buffer_local = NULL;
+  coverage_buffer_shm_handle = NULL;
   coverage_buffer_size = 0;
   coverage_buffer_next = 0;
   has_remote_coverage = false;
@@ -64,6 +66,11 @@ void LiteCov::OnModuleInstrumented(ModuleInfo *module) {
   
   ModuleCovData *data = (ModuleCovData *)module->client_data;
 
+  if (data->coverage_buffer_local || data->coverage_buffer_shm_handle) {
+#if defined(WIN32) || defined(_WIN32) || defined(__WIN32)
+    RemoteFreeShared(data->coverage_buffer_local, data->coverage_buffer_shm_handle, NULL, data->coverage_buffer_size);
+#endif
+  }
   data->ClearInstrumentationData();
 
   data->coverage_buffer_size = COVERAGE_SIZE;
@@ -75,6 +82,19 @@ void LiteCov::OnModuleInstrumented(ModuleInfo *module) {
   // map as readonly initially
   // this causes an exception the first time coverage is written to the buffer
   // this enables us to quickly determine if we had new coverage or not
+#if (defined(WIN32) || defined(_WIN32) || defined(__WIN32)) && !defined(ARM64)
+  void *local_buf = NULL;
+  void *shm_handle = NULL;
+  data->coverage_buffer_remote = (unsigned char *)RemoteAllocateSharedNear(
+      (uint64_t)module->instrumented_code_remote,
+      (uint64_t)module->instrumented_code_remote + module->instrumented_code_size,
+      data->coverage_buffer_size, READONLY, &local_buf, &shm_handle);
+  if (data->coverage_buffer_remote) {
+    data->coverage_buffer_local = (unsigned char *)local_buf;
+    data->coverage_buffer_shm_handle = shm_handle;
+  }
+#endif
+  if (!data->coverage_buffer_remote) {
   data->coverage_buffer_remote =
 #ifdef ARM64
     (unsigned char *)RemoteAllocate(data->coverage_buffer_size, READONLY, true);
@@ -85,6 +105,7 @@ void LiteCov::OnModuleInstrumented(ModuleInfo *module) {
           module->instrumented_code_size,
       data->coverage_buffer_size, READONLY, true);
 #endif
+  }
 
   if (!data->coverage_buffer_remote) {
     FATAL("Could not allocate coverage buffer");
@@ -98,7 +119,16 @@ void LiteCov::OnModuleUninstrumented(ModuleInfo *module) {
 
   CollectCoverage(data);
 
-  if (data->coverage_buffer_remote && IsTargetAlive()) {
+  if (data->coverage_buffer_local || data->coverage_buffer_shm_handle) {
+#if defined(WIN32) || defined(_WIN32) || defined(__WIN32)
+    RemoteFreeShared(data->coverage_buffer_local, data->coverage_buffer_shm_handle,
+                     IsTargetAlive() ? data->coverage_buffer_remote : NULL,
+                     data->coverage_buffer_size);
+#endif
+    data->coverage_buffer_local = NULL;
+    data->coverage_buffer_shm_handle = NULL;
+    data->coverage_buffer_remote = NULL;
+  } else if (data->coverage_buffer_remote && IsTargetAlive()) {
     RemoteFree(data->coverage_buffer_remote, data->coverage_buffer_size);
     data->coverage_buffer_remote = NULL;
   }
@@ -275,9 +305,12 @@ void LiteCov::ClearRemoteBuffer(ModuleCovData *data) {
     return;
   }
 
-  data->local_cov_buf.assign(data->coverage_buffer_next, 0);
-
-  RemoteWrite(data->coverage_buffer_remote, data->local_cov_buf.data(), data->coverage_buffer_next);
+  if (data->coverage_buffer_local) {
+    memset(data->coverage_buffer_local, 0, data->coverage_buffer_next);
+  } else {
+    data->local_cov_buf.assign(data->coverage_buffer_next, 0);
+    RemoteWrite(data->coverage_buffer_remote, data->local_cov_buf.data(), data->coverage_buffer_next);
+  }
 
   RemoteProtect(data->coverage_buffer_remote, data->coverage_buffer_size,
                 READONLY);
@@ -306,12 +339,17 @@ void LiteCov::CollectCoverage(ModuleCovData *data) {
   }
 
   size_t len = data->coverage_buffer_next;
-  if (data->local_cov_buf.size() < len) {
-    data->local_cov_buf.resize(len);
+  unsigned char *buf = NULL;
+  bool is_shared = (data->coverage_buffer_local != NULL);
+  if (is_shared) {
+    buf = data->coverage_buffer_local;
+  } else {
+    if (data->local_cov_buf.size() < len) {
+      data->local_cov_buf.resize(len);
+    }
+    buf = data->local_cov_buf.data();
+    RemoteRead(data->coverage_buffer_remote, buf, len);
   }
-  unsigned char *buf = data->local_cov_buf.data();
-
-  RemoteRead(data->coverage_buffer_remote, buf, len);
 
   size_t first_nz = len;
   size_t last_nz = 0;
@@ -358,7 +396,7 @@ void LiteCov::CollectCoverage(ModuleCovData *data) {
   }
 
   if (IsTargetAlive() && data->coverage_buffer_remote) {
-    if (first_nz <= last_nz) {
+    if (!is_shared && first_nz <= last_nz) {
       RemoteWrite(data->coverage_buffer_remote + first_nz, buf + first_nz, last_nz - first_nz + 1);
     }
     RemoteProtect(data->coverage_buffer_remote, data->coverage_buffer_size, READONLY);

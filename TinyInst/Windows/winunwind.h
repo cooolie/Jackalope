@@ -161,6 +161,29 @@ protected:
 	void FixUnwindCodes(UnwindInfo* info);
 
 	size_t RtlAddFunctionTable_addr;
+
+	struct CachedUnwindInfo {
+		uint32_t offset;
+		BYTE version_flags;
+		BYTE prolog_size;
+		BYTE frame_register;
+		std::vector<USHORT> unwind_codes;
+		uint32_t handler_rva;
+		uint32_t handler_data_rva;
+	};
+	struct CachedFuncInfo {
+		uint32_t start_rva;
+		uint32_t end_rva;
+		uint32_t func_info_rva;
+		uint32_t unwind_offset;
+	};
+	struct CachedUnwindModule {
+		size_t image_size = 0;
+		std::vector<CachedUnwindInfo> unwinds;
+		std::vector<CachedFuncInfo> funcs;
+		std::vector<uint32_t> handler_rvas;
+	};
+	std::unordered_map<std::string, CachedUnwindModule> unwind_cache;
 };
 
 #endif // _WIN64

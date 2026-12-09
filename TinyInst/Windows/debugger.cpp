@@ -499,6 +499,146 @@ void Debugger::RemoteFree(void *address, size_t size) {
   VirtualFreeEx(child_handle, address, 0, MEM_RELEASE);
 }
 
+void *Debugger::RemoteAllocateSharedNear(uint64_t region_min,
+                                         uint64_t region_max,
+                                         size_t size,
+                                         MemoryProtection protection,
+                                         void **local_out,
+                                         void **handle_out) {
+  *local_out = NULL;
+  *handle_out = NULL;
+  if (!child_handle || size == 0) return NULL;
+
+  typedef LONG (NTAPI *PFN_NtMapViewOfSection)(
+      HANDLE, HANDLE, PVOID *, ULONG_PTR, SIZE_T, PLARGE_INTEGER,
+      PSIZE_T, DWORD, ULONG, ULONG);
+  typedef LONG (NTAPI *PFN_NtUnmapViewOfSection)(HANDLE, PVOID);
+  static PFN_NtMapViewOfSection pNtMapViewOfSection =
+      (PFN_NtMapViewOfSection)GetProcAddress(GetModuleHandleA("ntdll.dll"), "NtMapViewOfSection");
+  static PFN_NtUnmapViewOfSection pNtUnmapViewOfSection =
+      (PFN_NtUnmapViewOfSection)GetProcAddress(GetModuleHandleA("ntdll.dll"), "NtUnmapViewOfSection");
+  if (!pNtMapViewOfSection || !pNtUnmapViewOfSection) return NULL;
+
+  size_t alloc_size = (size + 0xFFF) & ~(size_t)0xFFF;
+  HANDLE hMap = CreateFileMappingA(
+      INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE,
+      (DWORD)((uint64_t)alloc_size >> 32), (DWORD)(alloc_size & 0xFFFFFFFFULL), NULL);
+  if (!hMap) return NULL;
+
+  void *local_view = MapViewOfFile(hMap, FILE_MAP_ALL_ACCESS, 0, 0, alloc_size);
+  if (!local_view) {
+    CloseHandle(hMap);
+    return NULL;
+  }
+  memset(local_view, 0, alloc_size);
+
+  DWORD prot = WindowsProtectionFlags(protection);
+  auto try_map_range = [&](uint64_t min_addr, uint64_t max_addr, bool forward) -> void * {
+    MEMORY_BASIC_INFORMATION mbi;
+    if (forward) {
+      uint64_t cur = min_addr;
+      while (cur < max_addr) {
+        if (!VirtualQueryEx(child_handle, (LPCVOID)cur, &mbi, sizeof(mbi))) break;
+        if (mbi.State == MEM_FREE) {
+          size_t addr = (size_t)mbi.BaseAddress;
+          size_t rsize = mbi.RegionSize;
+          size_t align = addr & (allocation_granularity - 1);
+          if (align) {
+            size_t off = allocation_granularity - align;
+            addr += off;
+            rsize = (rsize > off) ? (rsize - off) : 0;
+          }
+          if (rsize >= alloc_size && addr >= min_addr && addr <= max_addr) {
+            PVOID base = (PVOID)addr;
+            SIZE_T vsize = alloc_size;
+            if (pNtMapViewOfSection(hMap, child_handle, &base, 0, 0, NULL, &vsize, 2, 0, PAGE_READWRITE) >= 0 && base) {
+              if ((uint64_t)base >= min_addr && (uint64_t)base <= max_addr) {
+                DWORD old_prot;
+                if (prot == PAGE_READWRITE || VirtualProtectEx(child_handle, base, alloc_size, prot, &old_prot)) {
+                  return base;
+                }
+              }
+              pNtUnmapViewOfSection(child_handle, base);
+            }
+          }
+        }
+        uint64_t next = (uint64_t)mbi.BaseAddress + mbi.RegionSize;
+        if (next <= cur) break;
+        cur = next;
+      }
+    } else {
+      uint64_t cur = max_addr;
+      while (cur > min_addr && cur >= 0x1000) {
+        size_t step = alloc_size;
+        if (!VirtualQueryEx(child_handle, (LPCVOID)cur, &mbi, sizeof(mbi))) break;
+        if (mbi.State == MEM_FREE) {
+          if (mbi.RegionSize >= alloc_size) {
+            size_t addr = ((size_t)mbi.BaseAddress + mbi.RegionSize - alloc_size) & ~(allocation_granularity - 1);
+            if (addr >= (size_t)mbi.BaseAddress && addr >= min_addr && addr <= max_addr) {
+              PVOID base = (PVOID)addr;
+              SIZE_T vsize = alloc_size;
+              if (pNtMapViewOfSection(hMap, child_handle, &base, 0, 0, NULL, &vsize, 2, 0, PAGE_READWRITE) >= 0 && base) {
+                if ((uint64_t)base >= min_addr && (uint64_t)base <= max_addr) {
+                  DWORD old_prot;
+                  if (prot == PAGE_READWRITE || VirtualProtectEx(child_handle, base, alloc_size, prot, &old_prot)) {
+                    return base;
+                  }
+                }
+                pNtUnmapViewOfSection(child_handle, base);
+              }
+            }
+          } else {
+            step = alloc_size - mbi.RegionSize;
+          }
+        }
+        uint64_t base_cur = (uint64_t)mbi.BaseAddress;
+        if (base_cur <= step) break;
+        cur = base_cur - step;
+      }
+    }
+    return NULL;
+  };
+
+  uint64_t min_before = (region_max < 0x80000000ULL) ? 0 : (region_max - 0x80000000ULL);
+  uint64_t max_before = (region_min < alloc_size) ? 0 : (region_min - alloc_size);
+  void *remote_addr = try_map_range(min_before, max_before, false);
+
+  if (!remote_addr) {
+    uint64_t addr_max = (child_ptr_size == 4) ? 0xFFFFFFFFULL : 0xFFFFFFFFFFFFFFFFULL;
+    uint64_t max_after = ((addr_max - 0x80000000ULL) < region_min)
+        ? (addr_max - alloc_size)
+        : (region_min + 0x80000000ULL - alloc_size);
+    remote_addr = try_map_range(region_max, max_after, true);
+  }
+
+  if (!remote_addr) {
+    UnmapViewOfFile(local_view);
+    CloseHandle(hMap);
+    return NULL;
+  }
+
+  *local_out = local_view;
+  *handle_out = (void *)hMap;
+  return remote_addr;
+}
+
+void Debugger::RemoteFreeShared(void *local_view, void *handle, void *remote_addr, size_t size) {
+  if (remote_addr && child_handle) {
+    typedef LONG (NTAPI *PFN_NtUnmapViewOfSection)(HANDLE, PVOID);
+    static PFN_NtUnmapViewOfSection pNtUnmapViewOfSection =
+        (PFN_NtUnmapViewOfSection)GetProcAddress(GetModuleHandleA("ntdll.dll"), "NtUnmapViewOfSection");
+    if (pNtUnmapViewOfSection) {
+      pNtUnmapViewOfSection(child_handle, remote_addr);
+    }
+  }
+  if (local_view) {
+    UnmapViewOfFile(local_view);
+  }
+  if (handle) {
+    CloseHandle((HANDLE)handle);
+  }
+}
+
 void Debugger::RemoteWrite(void *address, const void *buffer, size_t size) {
   SIZE_T size_written;
   if (WriteProcessMemory(

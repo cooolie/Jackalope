@@ -119,6 +119,13 @@ protected:
     size_t size,
     MemoryProtection protection,
     bool use_shared_memory = false);
+  void *RemoteAllocateSharedNear(uint64_t region_min,
+                                 uint64_t region_max,
+                                 size_t size,
+                                 MemoryProtection protection,
+                                 void **local_out,
+                                 void **handle_out);
+  void RemoteFreeShared(void *local_view, void *handle, void *remote_addr, size_t size);
 
   void ExtractCodeRanges(void *module_base,
                          size_t min_address,

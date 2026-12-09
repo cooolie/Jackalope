@@ -51,6 +51,8 @@ public:
   void ClearInstrumentationData();
 
   unsigned char *coverage_buffer_remote;
+  unsigned char *coverage_buffer_local;
+  void *coverage_buffer_shm_handle;
 
   size_t coverage_buffer_size;
   size_t coverage_buffer_next;
