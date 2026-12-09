@@ -945,6 +945,62 @@ void Debugger::GetImageSize(void *base_address, size_t *min_address, size_t *max
   *max_address = *min_address + SizeOfImage;
 }
 
+bool Debugger::GetReadOnlyIAT(void *base_address, size_t *iat_min, size_t *iat_max, std::vector<unsigned char> *iat_data) {
+  *iat_min = 0;
+  *iat_max = 0;
+  iat_data->clear();
+  if (!base_address || !child_handle) return false;
+
+  unsigned char headers[4096];
+  SIZE_T num_read = 0;
+  if (!ReadProcessMemory(child_handle, base_address, headers, sizeof(headers), &num_read) ||
+      num_read < 0x100) {
+    return false;
+  }
+  DWORD pe_offset = *((DWORD *)(headers + 0x3C));
+  if (pe_offset + 0x108 > num_read) return false;
+  unsigned char *pe = headers + pe_offset;
+  if (*((DWORD *)pe) != 0x00004550) return false;
+  pe += 0x18;
+  WORD magic = *((WORD *)pe);
+  DWORD num_rvas = 0;
+  DWORD iat_rva = 0;
+  DWORD iat_size = 0;
+  if (magic == 0x20b) {
+    if (pe_offset + 0x18 + 216 > num_read) return false;
+    num_rvas = *((DWORD *)(pe + 108));
+    if (num_rvas <= 12) return false;
+    iat_rva = *((DWORD *)(pe + 208));
+    iat_size = *((DWORD *)(pe + 212));
+  } else if (magic == 0x10b) {
+    if (pe_offset + 0x18 + 200 > num_read) return false;
+    num_rvas = *((DWORD *)(pe + 92));
+    if (num_rvas <= 12) return false;
+    iat_rva = *((DWORD *)(pe + 192));
+    iat_size = *((DWORD *)(pe + 196));
+  } else {
+    return false;
+  }
+  if (iat_rva == 0 || iat_size == 0 || iat_size > 1024 * 1024) return false;
+
+  size_t start_addr = (size_t)base_address + iat_rva;
+  MEMORY_BASIC_INFORMATION mbi;
+  if (!VirtualQueryEx(child_handle, (LPCVOID)start_addr, &mbi, sizeof(mbi))) return false;
+  if (mbi.Protect != PAGE_READONLY && mbi.Protect != PAGE_EXECUTE_READ) return false;
+  if ((size_t)mbi.BaseAddress + mbi.RegionSize < start_addr + iat_size) return false;
+
+  iat_data->resize(iat_size);
+  SIZE_T iat_read = 0;
+  if (!ReadProcessMemory(child_handle, (LPCVOID)start_addr, iat_data->data(), iat_size, &iat_read) ||
+      iat_read != iat_size) {
+    iat_data->clear();
+    return false;
+  }
+  *iat_min = start_addr;
+  *iat_max = start_addr + iat_size;
+  return true;
+}
+
 // adds a one-time breakpoint at a specified address
 // type, is an arbitrary int
 // that can be accessed later when the breakpoint gets hit

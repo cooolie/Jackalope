@@ -92,6 +92,9 @@ void ModuleInfo::ClearInstrumentation() {
   outside_jumps.clear();
 
   tracepoints.clear();
+  iat_min = 0;
+  iat_max = 0;
+  iat_data.clear();
 }
 
 void TinyInst::InvalidateCrossModuleLink(CrossModuleLink *link) {
@@ -457,6 +460,25 @@ bool TinyInst::HandleIndirectJMPBreakpoint(void *address) {
           SetRegister(ARCH_PC, continue_address);
           return true;
         }
+      } else if (!target_module && !IsAddressInAnyInstrumentedModule(original_address) &&
+                 resolved_hooks.find(original_address) == resolved_hooks.end()) {
+        size_t jmp_end_remote = (size_t)module->instrumented_code_remote + ic.ic_jmp_disp_offset + 4;
+        int64_t rel = (int64_t)original_address - (int64_t)jmp_end_remote;
+        if (llabs(rel) <= 0x7FFFFFFF) {
+          *(int32_t *)(module->instrumented_code_local + ic.ic_jmp_disp_offset) = (int32_t)rel;
+          CommitCode(module, ic.ic_jmp_disp_offset, 4);
+#if defined(_MSC_VER)
+          MemoryBarrier();
+#else
+          __sync_synchronize();
+#endif
+          *(uint64_t *)(module->instrumented_code_local + ic.ic_orig_slot_offset) = (uint64_t)original_address;
+          CommitCode(module, ic.ic_orig_slot_offset, 8);
+
+          size_t continue_address = (size_t)module->instrumented_code_remote + ic.ic_hit_offset;
+          SetRegister(ARCH_PC, continue_address);
+          return true;
+        }
       }
 
       // Cross-module or out-of-range: re-execute at ic_miss (now `push rbx`) into global jumptable
@@ -617,6 +639,16 @@ TinyInst::IndirectInstrumentation TinyInst::ShouldInstrumentIndirect(
     if ((inst.iclass != InstructionClass::IJUMP) &&
         (inst.iclass != InstructionClass::ICALL))
       return II_NONE;
+
+    // Bypass instrumentation for RIP-relative read-only IAT calls/jumps
+    // targeting uninstrumented external DLLs (e.g., ntdll/kernel32/ucrtbase/mfplat).
+    if (child_ptr_size == 8 && !HasEdgeInstrumentation() && module->iat_min) {
+      size_t mem_address = 0;
+      if (assembler_->IsRipRelative(module, inst, instruction_address, &mem_address) &&
+          IsUninstrumentedIATSlot(module, mem_address)) {
+        return II_NONE;
+      }
+    }
   }
 
   if (indirect_instrumentation_mode != II_AUTO) {
@@ -835,6 +867,39 @@ ModuleInfo *TinyInst::GetModuleByName(const char *name) {
   }
 
   return NULL;
+}
+
+bool TinyInst::IsAddressInAnyInstrumentedModule(size_t address) {
+  for (auto iter = instrumented_modules.begin(); iter != instrumented_modules.end(); iter++) {
+    ModuleInfo *cur_module = *iter;
+    if (!cur_module->loaded) continue;
+    if ((address >= (size_t)cur_module->min_address) &&
+        (address < (size_t)cur_module->max_address)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool TinyInst::IsUninstrumentedIATSlot(ModuleInfo *module, size_t mem_address) {
+  if (!module->iat_min || mem_address < module->iat_min ||
+      mem_address + child_ptr_size > module->iat_max) {
+    return false;
+  }
+  size_t off = mem_address - module->iat_min;
+  if (off % child_ptr_size != 0) return false;
+  size_t target_addr = 0;
+  if (child_ptr_size == 8) {
+    memcpy(&target_addr, module->iat_data.data() + off, 8);
+  } else {
+    uint32_t v = 0;
+    memcpy(&v, module->iat_data.data() + off, 4);
+    target_addr = v;
+  }
+  if (target_addr == 0) return false;
+  if (IsAddressInAnyInstrumentedModule(target_addr)) return false;
+  if (resolved_hooks.find(target_addr) != resolved_hooks.end()) return false;
+  return true;
 }
 
 // gets module corresponding to address
@@ -1221,6 +1286,12 @@ void TinyInst::InstrumentModule(ModuleInfo *module) {
 
   module->instrumented = true;
   FixCrossModuleLinks(module);
+
+#if defined(WIN32) || defined(_WIN32) || defined(__WIN32)
+  if (module->module_header) {
+    GetReadOnlyIAT(module->module_header, &module->iat_min, &module->iat_max, &module->iat_data);
+  }
+#endif
 
   printf("Instrumented module %s, code size: %zd\n",
          module->module_name.c_str(), module->code_size);

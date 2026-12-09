@@ -141,6 +141,8 @@ protected:
   ModuleInfo *GetModule(size_t address);
   ModuleInfo *GetModuleFromInstrumented(size_t address);
   AddressRange *GetRegion(ModuleInfo *module, size_t address);
+  bool IsAddressInAnyInstrumentedModule(size_t address);
+  bool IsUninstrumentedIATSlot(ModuleInfo *module, size_t mem_address);
 
   // instrumentation API
   virtual void OnModuleEntered(ModuleInfo *module, size_t entry_address) {}
@@ -359,6 +361,11 @@ class ModuleInfo {
   bool do_protect;
   bool jit_rwx = false;
   bool using_cached_code_ranges = false;
+
+  // Read-only PE IAT snapshot for zero-overhead external DLL call/jmp bypass
+  size_t iat_min = 0;
+  size_t iat_max = 0;
+  std::vector<unsigned char> iat_data;
 
   // Cross-restart caches (persist across ClearInstrumentation)
   size_t cached_min_address = 0;

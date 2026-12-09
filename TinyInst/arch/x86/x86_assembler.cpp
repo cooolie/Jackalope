@@ -1308,14 +1308,18 @@ void X86Assembler::HandleBasicBlockEnd(
           size_t translated_return_address = tinyinst_.GetCurrentInstrumentedAddress(module);
           tinyinst_.OnReturnAddress(module, (size_t)return_address, translated_return_address);
 
-          tinyinst_.WriteCode(module, JMP, sizeof(JMP));
-
-          tinyinst_.FixOffsetOrEnqueue(
-              module,
-              (uint32_t)((size_t)return_address -
-                         (size_t)(module->min_address)),
-              (uint32_t)(module->instrumented_code_allocated - 4), queue,
-              offset_fixes);
+          uint32_t ret_off = (uint32_t)((size_t)return_address - (size_t)(module->min_address));
+          if (module->basic_blocks.find(ret_off) == module->basic_blocks.end() &&
+              tinyinst_.GetRegion(module, (size_t)return_address)) {
+            tinyinst_.fallthrough_next = (char *)return_address;
+          } else {
+            tinyinst_.WriteCode(module, JMP, sizeof(JMP));
+            tinyinst_.FixOffsetOrEnqueue(
+                module,
+                ret_off,
+                (uint32_t)(module->instrumented_code_allocated - 4), queue,
+                offset_fixes);
+          }
         }
       }
     }

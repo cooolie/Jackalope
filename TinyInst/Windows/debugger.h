@@ -111,6 +111,7 @@ protected:
   void ReadStack(void *stack_addr, uint64_t *buffer, size_t numitems);
   void WriteStack(void *stack_addr, uint64_t *buffer, size_t numitems);
   void GetImageSize(void *base_address, size_t *min_address, size_t *max_address);
+  bool GetReadOnlyIAT(void *base_address, size_t *iat_min, size_t *iat_max, std::vector<unsigned char> *iat_data);
 
   // helper functions
   void* RemoteAllocate(size_t size, MemoryProtection protection);
