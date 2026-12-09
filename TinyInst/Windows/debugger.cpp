@@ -23,6 +23,7 @@ limitations under the License.
 #include "windows.h"
 #include "psapi.h"
 #include "dbghelp.h"
+#include <intrin.h>
 
 #include "../common.h"
 #include "debugger.h"
@@ -1259,17 +1260,230 @@ void Debugger::HandleTargetReachedInternal() {
     // todo store any target-specific additional context here
   }
 
-  // modify the return address on the stack so that an exception is triggered
-  // when the target function finishes executing
-  // another option would be to allocate a block of executable memory
-  // and point return address over there, but this is quicker
-  size_t return_address = PERSIST_END_EXCEPTION;
-  WriteProcessMemory(child_handle, saved_sp, &return_address, child_ptr_size, &numrw);
+  bool fast_ok = false;
+#ifdef _WIN64
+  if (loop_mode && fast_loop && child_ptr_size == 8 && target_num_args <= 4 &&
+      (calling_convention == CALLCONV_DEFAULT || calling_convention == CALLCONV_MICROSOFT_X64) &&
+      GetTranslatedAddress((size_t)target_address) == (size_t)target_address) {
+    fast_ok = InitFastLoop();
+  }
+#endif
+
+  if (!fast_ok) {
+    // modify the return address on the stack so that an exception is triggered
+    // when the target function finishes executing
+    // another option would be to allocate a block of executable memory
+    // and point return address over there, but this is quicker
+    size_t return_address = PERSIST_END_EXCEPTION;
+    WriteProcessMemory(child_handle, saved_sp, &return_address, child_ptr_size, &numrw);
+  }
 
   if (!target_reached) {
     target_reached = true;
     OnTargetMethodReached();
   }
+}
+
+void Debugger::CleanupFastLoop() {
+  fast_loop_active = false;
+  if (fast_loop_ctrl) {
+    UnmapViewOfFile(fast_loop_ctrl);
+    fast_loop_ctrl = NULL;
+  }
+  if (fast_loop_section) {
+    CloseHandle(fast_loop_section);
+    fast_loop_section = NULL;
+  }
+  fast_loop_ctrl_remote = NULL;
+  fast_loop_stub_remote = NULL;
+}
+
+bool Debugger::InitFastLoop() {
+#ifndef _WIN64
+  return false;
+#else
+  CleanupFastLoop();
+
+  typedef LONG (NTAPI *PFN_NtMapViewOfSection)(
+      HANDLE, HANDLE, PVOID *, ULONG_PTR, SIZE_T, PLARGE_INTEGER,
+      PSIZE_T, DWORD, ULONG, ULONG);
+  static PFN_NtMapViewOfSection pNtMapViewOfSection =
+      (PFN_NtMapViewOfSection)GetProcAddress(GetModuleHandleA("ntdll.dll"), "NtMapViewOfSection");
+  if (!pNtMapViewOfSection) return false;
+
+  fast_loop_section = CreateFileMappingA(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, 4096, NULL);
+  if (!fast_loop_section) return false;
+
+  fast_loop_ctrl = (FastLoopControl *)MapViewOfFile(fast_loop_section, FILE_MAP_ALL_ACCESS, 0, 0, 4096);
+  if (!fast_loop_ctrl) {
+    CleanupFastLoop();
+    return false;
+  }
+  memset(fast_loop_ctrl, 0, sizeof(FastLoopControl));
+
+  PVOID remote_base = NULL;
+  SIZE_T view_size = 0;
+  LONG status = pNtMapViewOfSection(
+      fast_loop_section, child_handle, &remote_base, 0, 0, NULL,
+      &view_size, 2 /* ViewUnmap */, 0, PAGE_READWRITE);
+  if (status < 0 || !remote_base) {
+    CleanupFastLoop();
+    return false;
+  }
+  fast_loop_ctrl_remote = remote_base;
+
+  fast_loop_stub_remote = RemoteAllocate(4096, READWRITEEXECUTE);
+  if (!fast_loop_stub_remote) {
+    fast_loop_stub_remote = RemoteAllocate(4096, READEXECUTE);
+  }
+  if (!fast_loop_stub_remote) {
+    CleanupFastLoop();
+    return false;
+  }
+
+  fast_loop_ctrl->state = 0;
+  fast_loop_ctrl->return_val = 0;
+  fast_loop_ctrl->target_addr = (uint64_t)target_address;
+  for (int i = 0; i < 4; i++) {
+    fast_loop_ctrl->args[i] = (i < target_num_args && saved_args) ? saved_args[i] : 0;
+  }
+  fast_loop_ctrl->switch_to_thread_addr =
+      (uint64_t)GetProcAddress(GetModuleHandleA("kernel32.dll"), "SwitchToThread");
+
+  uint64_t ctrl_addr = (uint64_t)fast_loop_ctrl_remote;
+  unsigned char stub[97] = {
+    // 0x00: sub rsp, 0x20
+    0x48, 0x83, 0xEC, 0x20,
+    // 0x04 (wait_loop): mov r10, imm64(ctrl_addr)
+    0x49, 0xBA, 0, 0, 0, 0, 0, 0, 0, 0,
+    // 0x0E: xor r11d, r11d
+    0x45, 0x31, 0xDB,
+    // 0x11 (spin): mov eax, [r10]
+    0x41, 0x8B, 0x02,
+    // 0x14: cmp eax, 1
+    0x83, 0xF8, 0x01,
+    // 0x17: je do_run (+0x1B -> 0x34)
+    0x74, 0x1B,
+    // 0x19: pause
+    0xF3, 0x90,
+    // 0x1B: inc r11d
+    0x41, 0xFF, 0xC3,
+    // 0x1E: cmp r11d, 0x1000
+    0x41, 0x81, 0xFB, 0x00, 0x10, 0x00, 0x00,
+    // 0x25: jb spin (-22 -> 0x11)
+    0x72, 0xEA,
+    // 0x27: mov rax, [r10 + 0x38]
+    0x49, 0x8B, 0x42, 0x38,
+    // 0x2B: test rax, rax
+    0x48, 0x85, 0xC0,
+    // 0x2E: jz wait_loop (-44 -> 0x04)
+    0x74, 0xD4,
+    // 0x30: call rax
+    0xFF, 0xD0,
+    // 0x32: jmp wait_loop (-48 -> 0x04)
+    0xEB, 0xD0,
+    // 0x34 (do_run): mov rcx, [r10 + 0x18]
+    0x49, 0x8B, 0x4A, 0x18,
+    // 0x38: mov rdx, [r10 + 0x20]
+    0x49, 0x8B, 0x52, 0x20,
+    // 0x3C: mov r8, [r10 + 0x28]
+    0x4D, 0x8B, 0x42, 0x28,
+    // 0x40: mov r9, [r10 + 0x30]
+    0x4D, 0x8B, 0x4A, 0x30,
+    // 0x44: mov rax, [r10 + 0x10]
+    0x49, 0x8B, 0x42, 0x10,
+    // 0x48: call rax
+    0xFF, 0xD0,
+    // 0x4A: mov r10, imm64(ctrl_addr)
+    0x49, 0xBA, 0, 0, 0, 0, 0, 0, 0, 0,
+    // 0x54: mov [r10 + 0x08], rax
+    0x49, 0x89, 0x42, 0x08,
+    // 0x58: mov dword ptr [r10], 2
+    0x41, 0xC7, 0x02, 0x02, 0x00, 0x00, 0x00,
+    // 0x5F: jmp wait_loop (-93 -> 0x04)
+    0xEB, 0xA3
+  };
+  memcpy(stub + 0x06, &ctrl_addr, 8);
+  memcpy(stub + 0x4C, &ctrl_addr, 8);
+  RemoteWrite(fast_loop_stub_remote, stub, sizeof(stub));
+
+  RetrieveThreadContext(false);
+  lcContext.Rip = (uint64_t)fast_loop_stub_remote;
+  lcContext.Rsp = (uint64_t)saved_sp + 8;
+  if (!SetThreadContext(GetThreadHandle(thread_id), &lcContext)) {
+    CleanupFastLoop();
+    return false;
+  }
+  fast_loop_active = true;
+  return true;
+#endif
+}
+
+DebuggerStatus Debugger::FastLoopWait(uint32_t timeout) {
+  InterlockedExchange((volatile LONG *)&fast_loop_ctrl->state, 1);
+  if (dbg_continue_needed) {
+    ContinueDebugEvent(dbg_debug_event.dwProcessId,
+                       dbg_debug_event.dwThreadId,
+                       dbg_continue_status);
+    dbg_continue_needed = false;
+  }
+
+  static bool timer_init = false;
+  if (!timer_init) {
+    timer_init = true;
+    HMODULE winmm = LoadLibraryA("winmm.dll");
+    if (winmm) {
+      typedef UINT (WINAPI *PFN_timeBeginPeriod)(UINT);
+      PFN_timeBeginPeriod pBegin = (PFN_timeBeginPeriod)GetProcAddress(winmm, "timeBeginPeriod");
+      if (pBegin) pBegin(1);
+    }
+  }
+
+  uint64_t start_time = 0;
+  uint32_t spins = 0;
+  LPDEBUG_EVENT DebugEv = &dbg_debug_event;
+  bool alive = true;
+
+  while (alive) {
+    if (fast_loop_ctrl->state == 2) {
+      target_return_value = fast_loop_ctrl->return_val;
+      fast_loop_ctrl->state = 0;
+      return DEBUGGER_TARGET_END;
+    }
+
+    _mm_pause();
+    spins++;
+    if (spins < 256) continue;
+
+    if (start_time == 0) start_time = GetCurTime();
+    uint64_t elapsed = GetCurTime() - start_time;
+    if (elapsed >= timeout) {
+      return DEBUGGER_HANGED;
+    }
+
+    DWORD wait_ms = (spins == 256) ? 0 : 1;
+    if (WaitForDebugEvent(DebugEv, wait_ms)) {
+      have_thread_context = false;
+      have_full_context = false;
+      dbg_continue_needed = true;
+      dbg_continue_status = DBG_CONTINUE;
+      thread_id = DebugEv->dwThreadId;
+
+      DebuggerStatus ev_ret = ProcessDebugEvent(DebugEv, false, &alive);
+      if (ev_ret != DEBUGGER_CONTINUE) {
+        return ev_ret;
+      }
+      if (!alive) {
+        return DEBUGGER_PROCESS_EXIT;
+      }
+      ContinueDebugEvent(DebugEv->dwProcessId, DebugEv->dwThreadId, dbg_continue_status);
+      dbg_continue_needed = false;
+      spins = 0;
+      continue;
+    }
+
+  }
+  return DEBUGGER_PROCESS_EXIT;
 }
 
 // called every time the target method returns
@@ -1520,6 +1734,68 @@ DebuggerStatus Debugger::HandleExceptionInternal(EXCEPTION_RECORD *exception_rec
   }
 }
 
+DebuggerStatus Debugger::ProcessDebugEvent(LPDEBUG_EVENT DebugEv, bool killing, bool *alive) {
+  DebuggerStatus ret;
+  switch (DebugEv->dwDebugEventCode)
+  {
+  case EXCEPTION_DEBUG_EVENT:
+    if (!killing) {
+      ret = HandleExceptionInternal(&DebugEv->u.Exception.ExceptionRecord);
+      if (ret == DEBUGGER_CRASHED) OnCrashed(&last_exception);
+      if (ret != DEBUGGER_CONTINUE) return ret;
+    } else {
+      dbg_continue_status = DBG_EXCEPTION_NOT_HANDLED;
+    }
+    break;
+
+  case CREATE_THREAD_DEBUG_EVENT:
+    break;
+
+  case CREATE_PROCESS_DEBUG_EVENT: {
+    if (trace_debug_events) printf("Debugger: Process created or attached\n");
+    OnProcessCreated();
+    CloseHandle(DebugEv->u.CreateProcessInfo.hFile);
+    break;
+  }
+
+  case EXIT_THREAD_DEBUG_EVENT:
+    {
+      auto it = thread_handles.find(DebugEv->dwThreadId);
+      if (it != thread_handles.end()) {
+        if (it->second) CloseHandle(it->second);
+        if (cached_tid == DebugEv->dwThreadId) {
+          cached_tid = 0;
+          cached_thread_handle = NULL;
+        }
+        thread_handles.erase(it);
+      }
+    }
+    break;
+
+  case EXIT_PROCESS_DEBUG_EVENT:
+    if (trace_debug_events) printf("Debugger: Process exit\n");
+    OnProcessExit();
+    *alive = false;
+    break;
+
+  case LOAD_DLL_DEBUG_EVENT: {
+    if(!killing) HandleDllLoadInternal(&DebugEv->u.LoadDll);
+    CloseHandle(DebugEv->u.LoadDll.hFile);
+    break;
+  }
+
+  case UNLOAD_DLL_DEBUG_EVENT:
+    if (trace_debug_events)
+      printf("Debugger: Unloaded module from %p\n", DebugEv->u.UnloadDll.lpBaseOfDll);
+    OnModuleUnloaded(DebugEv->u.UnloadDll.lpBaseOfDll);
+    break;
+
+  default:
+    break;
+  }
+  return DEBUGGER_CONTINUE;
+}
+
 // standard debugger loop that listens to events in the target process
 DebuggerStatus Debugger::DebugLoop(uint32_t timeout, bool killing)
 {
@@ -1568,63 +1844,8 @@ DebuggerStatus Debugger::DebugLoop(uint32_t timeout, bool killing)
 
     // printf("eventCode: %x\n", DebugEv->dwDebugEventCode);
 
-    switch (DebugEv->dwDebugEventCode)
-    {
-    case EXCEPTION_DEBUG_EVENT:
-      if (!killing) {
-        ret = HandleExceptionInternal(&DebugEv->u.Exception.ExceptionRecord);
-        if (ret == DEBUGGER_CRASHED) OnCrashed(&last_exception);
-        if (ret != DEBUGGER_CONTINUE) return ret;
-      } else {
-        dbg_continue_status = DBG_EXCEPTION_NOT_HANDLED;
-      }
-      break;
-
-    case CREATE_THREAD_DEBUG_EVENT:
-      break;
-
-    case CREATE_PROCESS_DEBUG_EVENT: {
-      if (trace_debug_events) printf("Debugger: Process created or attached\n");
-      OnProcessCreated();
-      CloseHandle(DebugEv->u.CreateProcessInfo.hFile);
-      break;
-    }
-
-    case EXIT_THREAD_DEBUG_EVENT:
-      {
-        auto it = thread_handles.find(DebugEv->dwThreadId);
-        if (it != thread_handles.end()) {
-          if (it->second) CloseHandle(it->second);
-          if (cached_tid == DebugEv->dwThreadId) {
-            cached_tid = 0;
-            cached_thread_handle = NULL;
-          }
-          thread_handles.erase(it);
-        }
-      }
-      break;
-
-    case EXIT_PROCESS_DEBUG_EVENT:
-      if (trace_debug_events) printf("Debugger: Process exit\n");
-      OnProcessExit();
-      alive = false;
-      break;
-
-    case LOAD_DLL_DEBUG_EVENT: {
-      if(!killing) HandleDllLoadInternal(&DebugEv->u.LoadDll);
-      CloseHandle(DebugEv->u.LoadDll.hFile);
-      break;
-    }
-
-    case UNLOAD_DLL_DEBUG_EVENT:
-      if (trace_debug_events)
-        printf("Debugger: Unloaded module from %p\n", DebugEv->u.UnloadDll.lpBaseOfDll);
-      OnModuleUnloaded(DebugEv->u.UnloadDll.lpBaseOfDll);
-      break;
-
-   default:
-      break;
-    }
+    ret = ProcessDebugEvent(DebugEv, killing, &alive);
+    if (ret != DEBUGGER_CONTINUE) return ret;
 
     ContinueDebugEvent(DebugEv->dwProcessId,
       DebugEv->dwThreadId,
@@ -1652,6 +1873,7 @@ void Debugger::StartProcess(char *cmd) {
 
   DeleteBreakpoints();
   ClearThreadHandles();
+  CleanupFastLoop();
   if (job_handle) {
     CloseHandle(job_handle);
     job_handle = NULL;
@@ -1819,6 +2041,7 @@ DebuggerStatus Debugger::Kill() {
   CloseHandle(child_handle);
   CloseHandle(child_thread_handle);
   ClearThreadHandles();
+  CleanupFastLoop();
   if (job_handle) {
     CloseHandle(job_handle);
     job_handle = NULL;
@@ -1909,11 +2132,17 @@ DebuggerStatus Debugger::Continue(uint32_t timeout) {
     return dbg_last_status;
   }
 
-  dbg_last_status = DebugLoop(timeout);
+  if (fast_loop_active) {
+    dbg_last_status = FastLoopWait(timeout);
+  } else {
+    dbg_last_status = DebugLoop(timeout);
+  }
 
   if (dbg_last_status == DEBUGGER_PROCESS_EXIT) {
     CloseHandle(child_handle);
     CloseHandle(child_thread_handle);
+    ClearThreadHandles();
+    CleanupFastLoop();
     child_handle = NULL;
     child_thread_handle = NULL;
   }
@@ -1959,6 +2188,7 @@ void Debugger::Init(int argc, char **argv) {
   if (option) target_method = option;
 
   loop_mode = GetBinaryOption("-loop", argc, argv, loop_mode);
+  fast_loop = GetBinaryOption("-fast_loop", argc, argv, true);
 
   option = GetOption("-nargs", argc, argv);
   if (option) target_num_args = atoi(option);

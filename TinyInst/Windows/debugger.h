@@ -216,6 +216,7 @@ private:
 protected:
   bool target_function_defined;
   bool loop_mode;
+  bool fast_loop;
   bool attach_mode;
   bool trace_debug_events;
 
@@ -240,6 +241,10 @@ private:
   void RetrieveThreadContext(bool full = false);
   HANDLE GetThreadHandle(DWORD tid);
   void ClearThreadHandles();
+  DebuggerStatus ProcessDebugEvent(LPDEBUG_EVENT DebugEv, bool killing, bool *alive);
+  bool InitFastLoop();
+  void CleanupFastLoop();
+  DebuggerStatus FastLoopWait(uint32_t timeout);
   void CreateException(EXCEPTION_RECORD *win_exception_record,
                        Exception *exception);
 
@@ -255,6 +260,20 @@ private:
   size_t allocation_granularity;
 
   bool force_dep;
+
+  struct FastLoopControl {
+    volatile uint32_t state;
+    volatile uint32_t pad;
+    volatile uint64_t return_val;
+    uint64_t target_addr;
+    uint64_t args[4];
+    uint64_t switch_to_thread_addr;
+  };
+  HANDLE fast_loop_section = NULL;
+  FastLoopControl *fast_loop_ctrl = NULL;
+  void *fast_loop_ctrl_remote = NULL;
+  void *fast_loop_stub_remote = NULL;
+  bool fast_loop_active = false;
 };
 
 #endif // DEBUGGER_H
