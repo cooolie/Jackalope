@@ -119,6 +119,7 @@ protected:
   void WriteStack(void *stack_addr, uint64_t *buffer, size_t numitems);
   void GetImageSize(void *base_address, size_t *min_address, size_t *max_address);
   bool GetReadOnlyIAT(void *base_address, size_t *iat_min, size_t *iat_max, std::vector<unsigned char> *iat_data);
+  size_t FindWarbirdNtQuerySystemInformationIAT(void *base_address);
 
   // helper functions
   void* RemoteAllocate(size_t size, MemoryProtection protection);
@@ -150,6 +151,7 @@ protected:
   void RemoteFree(void *address, size_t size);
   void RemoteWrite(void *address, const void *buffer, size_t size);
   void RemoteRead(void *address, void *buffer, size_t size);
+  bool TryRemoteRead(void *address, void *buffer, size_t size);
   void RemoteProtect(void *address, size_t size, MemoryProtection protect);
 
   size_t GetRegister(Register r);

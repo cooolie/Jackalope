@@ -905,6 +905,12 @@ void Debugger::RemoteRead(void *address, void *buffer, size_t size) {
   }
 }
 
+bool Debugger::TryRemoteRead(void *address, void *buffer, size_t size) {
+  SIZE_T size_read = 0;
+  return ReadProcessMemory(child_handle, address, buffer, size, &size_read) &&
+         size_read == size;
+}
+
 void Debugger::RemoteProtect(void *address, size_t size, MemoryProtection protect) {
   DWORD protection_flags = WindowsProtectionFlags(protect);
   DWORD old_protect;
@@ -1220,6 +1226,99 @@ bool Debugger::IndexSingleExternalModuleIAT(
     }
   }
   return true;
+}
+
+size_t Debugger::FindWarbirdNtQuerySystemInformationIAT(void *base_address) {
+  if (!child_handle || !base_address || child_ptr_size != 8) return 0;
+
+  unsigned char headers[4096];
+  SIZE_T hdr_read = 0;
+  if (!ReadProcessMemory(child_handle, base_address, headers, sizeof(headers), &hdr_read) ||
+      hdr_read < 0x100) {
+    return 0;
+  }
+  DWORD pe_offset = *((DWORD *)(headers + 0x3C));
+  if (pe_offset + 0x18 > hdr_read) return 0;
+  unsigned char *pe = headers + pe_offset;
+  if (*((DWORD *)pe) != 0x00004550) return 0;
+  WORD num_sections = *((WORD *)(pe + 6));
+  WORD opt_hdr_size = *((WORD *)(pe + 20));
+  if (pe_offset + 0x18 + opt_hdr_size > hdr_read) return 0;
+  WORD opt_magic = *((WORD *)(pe + 0x18));
+  if (opt_magic != 0x20B) return 0;
+
+  size_t sec_table_off = pe_offset + 0x18 + opt_hdr_size;
+  if (sec_table_off + (size_t)num_sections * 40 > hdr_read) return 0;
+  bool has_warbird_section = false;
+  for (WORD section_idx = 0; section_idx < num_sections; section_idx++) {
+    unsigned char *sec = headers + sec_table_off + (size_t)section_idx * 40;
+    if (memcmp(sec, "?g_Encry", 8) == 0) {
+      has_warbird_section = true;
+      break;
+    }
+  }
+  if (!has_warbird_section) return 0;
+
+  // PE32+ DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT] (index 1) is at opt_hdr + 0x78.
+  if (opt_hdr_size < 0x80) return 0;
+  DWORD import_rva = *((DWORD *)(pe + 0x18 + 0x78));
+  DWORD import_size = *((DWORD *)(pe + 0x18 + 0x7C));
+  if (import_rva == 0 || import_size < 20 || import_size > 1024 * 1024) return 0;
+
+  std::vector<unsigned char> import_dir(import_size);
+  SIZE_T imp_read = 0;
+  size_t mod_base = (size_t)base_address;
+  if (!ReadProcessMemory(child_handle, (LPCVOID)(mod_base + import_rva),
+                         import_dir.data(), import_size, &imp_read) ||
+      imp_read < 20) {
+    return 0;
+  }
+
+  for (size_t desc_off = 0; desc_off + 20 <= imp_read; desc_off += 20) {
+    DWORD orig_first_thunk = *((DWORD *)(import_dir.data() + desc_off + 0));
+    DWORD name_rva = *((DWORD *)(import_dir.data() + desc_off + 12));
+    DWORD first_thunk = *((DWORD *)(import_dir.data() + desc_off + 16));
+    if (orig_first_thunk == 0 && first_thunk == 0) break;
+    if (name_rva == 0 || first_thunk == 0) continue;
+
+    char dll_name[64] = {};
+    SIZE_T name_read = 0;
+    if (!ReadProcessMemory(child_handle, (LPCVOID)(mod_base + name_rva),
+                           dll_name, sizeof(dll_name) - 1, &name_read) ||
+        name_read == 0) {
+      continue;
+    }
+    dll_name[sizeof(dll_name) - 1] = '\0';
+    if (_stricmp(dll_name, "ntdll.dll") != 0) continue;
+
+    DWORD ilt_rva = orig_first_thunk ? orig_first_thunk : first_thunk;
+    for (size_t thunk_idx = 0; thunk_idx < 4096; thunk_idx++) {
+      uint64_t thunk_val = 0;
+      SIZE_T thunk_read = 0;
+      if (!ReadProcessMemory(child_handle, (LPCVOID)(mod_base + ilt_rva + thunk_idx * 8),
+                             &thunk_val, sizeof(thunk_val), &thunk_read) ||
+          thunk_read != sizeof(thunk_val)) {
+        break;
+      }
+      if (thunk_val == 0) break;
+      if (thunk_val & (1ULL << 63)) continue;
+
+      DWORD hint_name_rva = (DWORD)(thunk_val & 0x7FFFFFFFULL);
+      char func_name[64] = {};
+      SIZE_T func_read = 0;
+      if (!ReadProcessMemory(child_handle, (LPCVOID)(mod_base + hint_name_rva + 2),
+                             func_name, sizeof(func_name) - 1, &func_read) ||
+          func_read == 0) {
+        continue;
+      }
+      func_name[sizeof(func_name) - 1] = '\0';
+      if (strcmp(func_name, "NtQuerySystemInformation") == 0) {
+        return mod_base + first_thunk + thunk_idx * 8;
+      }
+    }
+  }
+
+  return 0;
 }
 
 bool Debugger::IndexExternalModuleIATs(

@@ -363,6 +363,15 @@ class FlatU32Map {
     used_ = 0;
   }
 
+  template <typename Fn>
+  void for_each(Fn &&fn) const {
+    for (const auto &e : table_) {
+      if (e.first < TOMB_KEY) {
+        fn(e.first, e.second);
+      }
+    }
+  }
+
  private:
   static inline uint32_t hash(uint32_t k) {
     k ^= k >> 16;
@@ -484,6 +493,15 @@ class ModuleInfo {
   size_t iat_min = 0;
   size_t iat_max = 0;
   std::vector<unsigned char> iat_data;
+
+  // Windows Warbird (?g_Encry) runtime decryption support (zero overhead for non-Warbird DLLs)
+  size_t warbird_ntqsi_iat_addr = 0;
+  size_t warbird_trampoline_offset = 0;
+  size_t warbird_entry_bp = 0;
+  size_t warbird_exit_bp = 0;
+  int warbird_active_calls = 0;
+  std::vector<std::vector<char>> warbird_initial_ranges;
+  std::unordered_map<size_t, size_t> warbird_stale_bps;
 
   // Cross-restart caches (persist across ClearInstrumentation)
   size_t cached_min_address = 0;

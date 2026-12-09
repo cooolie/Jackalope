@@ -101,6 +101,13 @@ void ModuleInfo::ClearInstrumentation() {
   patched_entries_this_run.clear();
   ext_iat_slots.clear();
   ext_delay_ranges.clear();
+  warbird_ntqsi_iat_addr = 0;
+  warbird_trampoline_offset = 0;
+  warbird_entry_bp = 0;
+  warbird_exit_bp = 0;
+  warbird_active_calls = 0;
+  warbird_initial_ranges.clear();
+  warbird_stale_bps.clear();
 }
 
 void TinyInst::InvalidateCrossModuleLink(CrossModuleLink *link) {
@@ -384,6 +391,121 @@ bool TinyInst::HandleBreakpoint(void *address) {
 
   // indirect jump new target
   if (HandleIndirectJMPBreakpoint(address)) return true;
+
+#ifdef _WIN64
+  if (module->warbird_entry_bp != 0) {
+    if ((size_t)address == module->warbird_entry_bp) {
+      if (module->warbird_active_calls == 0 && module->do_protect) {
+        for (auto &range : module->executable_ranges) {
+          RemoteProtect((void *)range.from, range.to - range.from, READEXECUTE);
+        }
+      }
+      module->warbird_active_calls++;
+      return true;
+    }
+    if ((size_t)address == module->warbird_exit_bp) {
+      if (module->warbird_active_calls > 0) {
+        module->warbird_active_calls--;
+      }
+      int32_t nt_status = (int32_t)GetRegister(RAX);
+      if (nt_status >= 0) {
+        size_t remote_base = (size_t)module->instrumented_code_remote;
+        std::vector<std::pair<uint32_t, uint32_t>> stale_blocks;
+        size_t range_idx = 0;
+        for (auto &range : module->executable_ranges) {
+          size_t cur_idx = range_idx++;
+          if (!range.data || range.to <= range.from ||
+              cur_idx >= module->warbird_initial_ranges.size()) {
+            continue;
+          }
+          size_t range_sz = range.to - range.from;
+          const auto &init_buf = module->warbird_initial_ranges[cur_idx];
+          if (init_buf.size() != range_sz) continue;
+
+          std::vector<char> live_buf(range_sz);
+          if (!TryRemoteRead((void *)range.from, live_buf.data(), range_sz)) {
+            continue;
+          }
+          if (memcmp(live_buf.data(), range.data, range_sz) == 0) continue;
+
+          std::vector<uint8_t> decrypted_mask((range_sz + 15) / 16, 0);
+          bool any_decrypted = false;
+          for (size_t off = 0; off < range_sz; off += 16) {
+            size_t chunk_len = (range_sz - off < 16) ? (range_sz - off) : 16;
+            if (memcmp(live_buf.data() + off, range.data + off, chunk_len) != 0 &&
+                memcmp(live_buf.data() + off, init_buf.data() + off, chunk_len) != 0) {
+              decrypted_mask[off / 16] = 1;
+              any_decrypted = true;
+            }
+          }
+          if (!any_decrypted) continue;
+
+          module->basic_blocks.for_each([&](uint32_t rva, uint32_t instr_off) {
+            size_t orig_addr = module->min_address + rva;
+            if (orig_addr >= range.from && orig_addr < range.to) {
+              size_t rel_off = orig_addr - range.from;
+              if (decrypted_mask[rel_off / 16]) {
+                stale_blocks.push_back({rva, instr_off});
+              }
+            }
+          });
+          for (size_t off = 0; off < range_sz; off += 16) {
+            if (decrypted_mask[off / 16]) {
+              size_t chunk_len = (range_sz - off < 16) ? (range_sz - off) : 16;
+              memcpy(range.data + off, live_buf.data() + off, chunk_len);
+            }
+          }
+        }
+        for (const auto &sb : stale_blocks) {
+          module->basic_blocks.erase(sb.first);
+          unsigned char int3_op = 0xCC;
+          WriteCodeAtOffset(module, sb.second, &int3_op, 1);
+          CommitCode(module, sb.second, 1);
+          module->warbird_stale_bps[remote_base + sb.second] =
+              module->min_address + sb.first;
+        }
+      }
+      if (module->warbird_active_calls == 0 && module->do_protect) {
+        for (auto &range : module->executable_ranges) {
+          RemoteProtect((void *)range.from, range.to - range.from, READONLY);
+        }
+      }
+      return true;
+    }
+    auto stale_iter = module->warbird_stale_bps.find((size_t)address);
+    if (stale_iter != module->warbird_stale_bps.end()) {
+      size_t orig_addr = stale_iter->second;
+      size_t new_translated = GetTranslatedAddress(module, orig_addr);
+      size_t bp_off = (size_t)address - (size_t)module->instrumented_code_remote;
+      int64_t rel = (int64_t)new_translated - (int64_t)((size_t)address + 5);
+      if (llabs(rel) <= 0x7FFFFFFF && bp_off + 5 <= module->instrumented_code_allocated) {
+        bool overlap = false;
+        module->basic_blocks.for_each([&](uint32_t, uint32_t off) {
+          if (off > bp_off && off < bp_off + 5) overlap = true;
+        });
+        if (!overlap) {
+          for (const auto &kv : module->warbird_stale_bps) {
+            if (kv.first > (size_t)address && kv.first < (size_t)address + 5) {
+              overlap = true;
+              break;
+            }
+          }
+        }
+        if (!overlap) {
+          unsigned char jmp5[5] = {0xE9, 0, 0, 0, 0};
+          int32_t disp = (int32_t)rel;
+          memcpy(jmp5 + 1, &disp, 4);
+          WriteCodeAtOffset(module, bp_off, jmp5, 5);
+          CommitCode(module, bp_off, 5);
+          module->warbird_stale_bps.erase(stale_iter);
+        }
+      }
+      new_translated = unwind_generator->MaybeRedirectExecution(module, new_translated);
+      SetRegister(ARCH_PC, new_translated);
+      return true;
+    }
+  }
+#endif
 
   // invalid instruction
   auto inv_iter = module->invalid_instructions.find((size_t)address);
@@ -1175,8 +1297,7 @@ bool TinyInst::TryExecuteInstrumented(char *address) {
         for (size_t slot_va : ext_it->second) {
           void *slot_addr = (void *)slot_va;
           size_t cur_val = 0;
-          RemoteRead(slot_addr, &cur_val, child_ptr_size);
-          if (cur_val == orig_val) {
+          if (TryRemoteRead(slot_addr, &cur_val, child_ptr_size) && cur_val == orig_val) {
             RemoteWrite(slot_addr, &translated_address, child_ptr_size);
           }
         }
@@ -1185,7 +1306,7 @@ bool TinyInst::TryExecuteInstrumented(char *address) {
         std::vector<unsigned char> delay_buf;
         for (const auto &dr : module->ext_delay_ranges) {
           delay_buf.resize(dr.second);
-          RemoteRead((void *)dr.first, delay_buf.data(), dr.second);
+          if (!TryRemoteRead((void *)dr.first, delay_buf.data(), dr.second)) continue;
           for (size_t off = 0; off + child_ptr_size <= dr.second; off += child_ptr_size) {
             size_t cur_val = (child_ptr_size == 8)
                                  ? (size_t)(*(const uint64_t *)(delay_buf.data() + off))
@@ -1302,7 +1423,12 @@ void TinyInst::InstrumentModule(ModuleInfo *module) {
   
   size_t image_size = module->max_address - module->min_address;
   bool code_patching = (patch_module_entries & PatchModuleEntriesValue::CODE) != 0;
+#ifdef _WIN64
+  module->warbird_ntqsi_iat_addr =
+      module->module_header ? FindWarbirdNtQuerySystemInformationIAT(module->module_header) : 0;
+#endif
   bool can_use_cache = (!code_patching) &&
+                       (module->warbird_ntqsi_iat_addr == 0) &&
                        (!module->cached_code_ranges.empty()) &&
                        (module->cached_min_address == module->min_address) &&
                        (module->cached_image_size == image_size);
@@ -1440,6 +1566,47 @@ void TinyInst::InstrumentModule(ModuleInfo *module) {
     InitGlobalJumptable(module);
   }
 
+#ifdef _WIN64
+  if (module->warbird_ntqsi_iat_addr != 0 && child_ptr_size == 8) {
+    module->warbird_initial_ranges.clear();
+    module->warbird_initial_ranges.reserve(module->executable_ranges.size());
+    for (const auto &range : module->executable_ranges) {
+      size_t range_sz = (range.to > range.from && range.data) ? (range.to - range.from) : 0;
+      std::vector<char> copy_buf(range_sz);
+      if (range_sz > 0) {
+        memcpy(copy_buf.data(), range.data, range_sz);
+      }
+      module->warbird_initial_ranges.push_back(std::move(copy_buf));
+    }
+    size_t tramp_start = module->instrumented_code_allocated;
+    size_t remote_base = (size_t)module->instrumented_code_remote;
+    int64_t jmp_disp = (int64_t)module->warbird_ntqsi_iat_addr - (int64_t)(remote_base + tramp_start + 14);
+    int64_t call_disp = (int64_t)module->warbird_ntqsi_iat_addr - (int64_t)(remote_base + tramp_start + 25);
+    if (llabs(jmp_disp) <= 0x7FFFFFFF && llabs(call_disp) <= 0x7FFFFFFF) {
+      unsigned char tramp[31] = {
+        0x81, 0xF9, 0xB9, 0x00, 0x00, 0x00,             // cmp ecx, 0xB9
+        0x74, 0x06,                                     // je +6
+        0xFF, 0x25, 0x00, 0x00, 0x00, 0x00,             // jmp qword ptr [rip + jmp_disp]
+        0xCC,                                           // int3 (warbird_entry_bp)
+        0x48, 0x83, 0xEC, 0x28,                         // sub rsp, 0x28
+        0xFF, 0x15, 0x00, 0x00, 0x00, 0x00,             // call qword ptr [rip + call_disp]
+        0x48, 0x83, 0xC4, 0x28,                         // add rsp, 0x28
+        0xCC,                                           // int3 (warbird_exit_bp)
+        0xC3                                            // ret
+      };
+      int32_t jmp_disp32 = (int32_t)jmp_disp;
+      int32_t call_disp32 = (int32_t)call_disp;
+      memcpy(tramp + 10, &jmp_disp32, 4);
+      memcpy(tramp + 21, &call_disp32, 4);
+      WriteCode(module, tramp, sizeof(tramp));
+      CommitCode(module, tramp_start, sizeof(tramp));
+      module->warbird_trampoline_offset = tramp_start;
+      module->warbird_entry_bp = remote_base + tramp_start + 14;
+      module->warbird_exit_bp = remote_base + tramp_start + 29;
+    }
+  }
+#endif
+
   module->instrumented = true;
   FixCrossModuleLinks(module);
 
@@ -1476,6 +1643,7 @@ void TinyInst::InstrumentModule(ModuleInfo *module) {
   // intra-module indirect targets to eliminate INT3 storms after restarts.
   if ((indirect_instrumentation_mode == II_GLOBAL ||
        indirect_instrumentation_mode == II_AUTO) &&
+      module->warbird_ntqsi_iat_addr == 0 &&
       (!module->known_indirect_rvas.empty() || !module->known_icall_rvas.empty())) {
     IndirectBreakpoinInfo empty_bp = {};
     auto prefill = [&](const std::unordered_set<uint32_t> &rvas,
@@ -1583,8 +1751,7 @@ void TinyInst::PatchModuleEntries(ModuleInfo* module) {
           for (size_t slot_va : ext_it->second) {
             void *slot_addr = (void *)slot_va;
             size_t cur_val = 0;
-            RemoteRead(slot_addr, &cur_val, child_ptr_size);
-            if (cur_val == kv.first) {
+            if (TryRemoteRead(slot_addr, &cur_val, child_ptr_size) && cur_val == kv.first) {
               size_t fixed = kv.second;
               RemoteWrite(slot_addr, &fixed, child_ptr_size);
             }

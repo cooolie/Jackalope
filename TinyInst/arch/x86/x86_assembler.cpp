@@ -1370,6 +1370,21 @@ void X86Assembler::HandleBasicBlockEnd(
       }
 
     } else {
+      if (module->warbird_entry_bp != 0 &&
+          tinyinst_.child_ptr_size == 8 &&
+          xed_decoded_inst_number_of_memory_operands(&inst.xedd) > 0 &&
+          xed_decoded_inst_get_base_reg(&inst.xedd, 0) == XED_REG_RIP) {
+        int64_t mem_disp = xed_decoded_inst_get_memory_displacement(&inst.xedd, 0);
+        size_t target_mem = (size_t)address + offset + (size_t)mem_disp;
+        if (target_mem == module->warbird_ntqsi_iat_addr) {
+          tinyinst_.WriteCode(module, JMP, sizeof(JMP));
+          FixOffset(module,
+                    (uint32_t)(module->instrumented_code_allocated - 4),
+                    (uint32_t)module->warbird_trampoline_offset);
+          return;
+        }
+      }
+
       TinyInst::IndirectInstrumentation ii_mode =
         tinyinst_.ShouldInstrumentIndirect(module,
                                            inst,
@@ -1486,6 +1501,45 @@ void X86Assembler::HandleBasicBlockEnd(
 
     } else /* CALL, operand_name != XED_OPERAND_RELBR */ {
       const char *return_address = address + offset;
+
+      if (module->warbird_entry_bp != 0 &&
+          tinyinst_.child_ptr_size == 8 &&
+          xed_decoded_inst_number_of_memory_operands(&inst.xedd) > 0 &&
+          xed_decoded_inst_get_base_reg(&inst.xedd, 0) == XED_REG_RIP) {
+        int64_t mem_disp = xed_decoded_inst_get_memory_displacement(&inst.xedd, 0);
+        size_t target_mem = (size_t)address + offset + (size_t)mem_disp;
+        if (target_mem == module->warbird_ntqsi_iat_addr) {
+          if (tinyinst_.patch_return_addresses) {
+            PushReturnAddress(module, (uint64_t)return_address);
+            tinyinst_.WriteCode(module, JMP, sizeof(JMP));
+            FixOffset(module,
+                      (uint32_t)(module->instrumented_code_allocated - 4),
+                      (uint32_t)module->warbird_trampoline_offset);
+          } else {
+            tinyinst_.WriteCode(module, CALL, sizeof(CALL));
+            FixOffset(module,
+                      (uint32_t)(module->instrumented_code_allocated - 4),
+                      (uint32_t)module->warbird_trampoline_offset);
+
+            size_t translated_return_address = tinyinst_.GetCurrentInstrumentedAddress(module);
+            tinyinst_.OnReturnAddress(module, (size_t)return_address, translated_return_address);
+
+            uint32_t ret_off = (uint32_t)((size_t)return_address - (size_t)(module->min_address));
+            if (module->basic_blocks.find(ret_off) == module->basic_blocks.end() &&
+                tinyinst_.GetRegion(module, (size_t)return_address)) {
+              tinyinst_.fallthrough_next = (char *)return_address;
+            } else {
+              tinyinst_.WriteCode(module, JMP, sizeof(JMP));
+              tinyinst_.FixOffsetOrEnqueue(
+                  module,
+                  ret_off,
+                  (uint32_t)(module->instrumented_code_allocated - 4), queue,
+                  offset_fixes);
+            }
+          }
+          return;
+        }
+      }
 
       TinyInst::IndirectInstrumentation ii_mode =
         tinyinst_.ShouldInstrumentIndirect(module,
