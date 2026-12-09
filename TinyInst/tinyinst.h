@@ -290,6 +290,16 @@ struct IndirectBreakpoinInfo {
 #endif
 };
 
+struct InlineCacheInfo {
+  size_t ic_miss_offset;
+  size_t ic_hit_offset;
+  size_t ic_jmp_disp_offset;
+  size_t ic_orig_slot_offset;
+  uint32_t callsite_rva;
+  bool preserve_flags;
+  bool populated;
+};
+
 struct CachedCodeRange {
   size_t rva_from;
   size_t rva_to;
@@ -330,6 +340,9 @@ class ModuleInfo {
   // from breakpoint address to list head offset
   std::unordered_map<size_t, IndirectBreakpoinInfo> br_indirect_newtarget_list;
 
+  // per callsite one-time monomorphic inline cache populate breakpoints
+  std::unordered_map<size_t, InlineCacheInfo> br_ic_populate;
+
   size_t jumptable_offset;
   size_t jumptable_address_offset;
   size_t jumptable_icall_offset = 0;
@@ -353,6 +366,7 @@ class ModuleInfo {
   std::vector<CachedCodeRange> cached_code_ranges;
   std::unordered_set<uint32_t> known_indirect_rvas;
   std::unordered_set<uint32_t> known_icall_rvas;
+  std::unordered_map<uint32_t, uint32_t> known_ic_targets;
 
   // clients can use this to store additional data
   // about the module

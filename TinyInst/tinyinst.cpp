@@ -81,6 +81,7 @@ void ModuleInfo::ClearInstrumentation() {
   br_indirect_newtarget_global = 0;
   br_indirect_newtarget_global_icall = 0;
   br_indirect_newtarget_list.clear();
+  br_ic_populate.clear();
 
   jumptable_offset = 0;
   jumptable_address_offset = 0;
@@ -411,6 +412,58 @@ bool TinyInst::HandleIndirectJMPBreakpoint(void *address) {
     global_indirect = true;
     preserve_flags = false;
   } else {
+    auto ic_iter = module->br_ic_populate.find((size_t)address);
+    if (ic_iter != module->br_ic_populate.end()) {
+      InlineCacheInfo &ic = ic_iter->second;
+      if (ic.populated) {
+        // Another thread in a multithreaded target already patched 0xCC -> 0x53
+        SetRegister(ARCH_PC, (size_t)address);
+        return true;
+      }
+      ic.populated = true;
+
+      size_t original_address = GetRegister(ORIG_ADDR_REG);
+      ModuleInfo *target_module = GetModule(original_address);
+
+      // Patch 0xCC (int3) -> 0x53 (push rbx) so future misses fall straight into global jumptable
+      module->instrumented_code_local[ic.ic_miss_offset] = 0x53;
+      CommitCode(module, ic.ic_miss_offset, 1);
+
+      if (target_module == module) {
+        size_t translated_address = GetTranslatedAddress(module, original_address);
+        size_t jmp_end_remote = (size_t)module->instrumented_code_remote + ic.ic_jmp_disp_offset + 4;
+        int64_t rel = (int64_t)translated_address - (int64_t)jmp_end_remote;
+        if (llabs(rel) <= 0x7FFFFFFF) {
+          *(int32_t *)(module->instrumented_code_local + ic.ic_jmp_disp_offset) = (int32_t)rel;
+          CommitCode(module, ic.ic_jmp_disp_offset, 4);
+#if defined(_MSC_VER)
+          MemoryBarrier();
+#else
+          __sync_synchronize();
+#endif
+          *(uint64_t *)(module->instrumented_code_local + ic.ic_orig_slot_offset) = (uint64_t)original_address;
+          CommitCode(module, ic.ic_orig_slot_offset, 8);
+
+          uint32_t target_rva = (uint32_t)(original_address - module->min_address);
+          module->known_ic_targets[ic.callsite_rva] = target_rva;
+          if (ic.preserve_flags) {
+            module->known_indirect_rvas.insert(target_rva);
+          } else {
+            module->known_icall_rvas.insert(target_rva);
+          }
+
+          size_t continue_address = (size_t)module->instrumented_code_remote + ic.ic_hit_offset;
+          continue_address = unwind_generator->MaybeRedirectExecution(target_module, continue_address);
+          SetRegister(ARCH_PC, continue_address);
+          return true;
+        }
+      }
+
+      // Cross-module or out-of-range: re-execute at ic_miss (now `push rbx`) into global jumptable
+      SetRegister(ARCH_PC, (size_t)address);
+      return true;
+    }
+
     auto iter = module->br_indirect_newtarget_list.find((size_t)address);
     if (iter != module->br_indirect_newtarget_list.end()) {
       is_indirect_breakpoint = true;
