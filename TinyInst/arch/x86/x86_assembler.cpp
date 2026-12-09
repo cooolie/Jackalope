@@ -106,6 +106,26 @@ unsigned char CMP_EAX[] = {0x3B, 0x05, 0x00, 0x00, 0x00, 0x00};
 // je offset
 unsigned char JE[] = {0x0F, 0x84, 0x00, 0x00, 0x00, 0x00};
 
+// jne offset
+unsigned char JNE[] = {0x0F, 0x85, 0x00, 0x00, 0x00, 0x00};
+
+// jmp short rel8
+unsigned char JMP_SHORT[] = {0xEB, 0x00};
+
+// jne short rel8
+unsigned char JNE_SHORT[] = {0x75, 0x00};
+
+// push qword ptr [rsp]
+unsigned char PUSH_RSP_MEM[] = {0xFF, 0x34, 0x24};
+// mov rbx, [rsp + 16]
+unsigned char MOV_RBX_RSP16[] = {0x48, 0x8B, 0x5C, 0x24, 0x10};
+// mov [rsp + 8], rbx
+unsigned char MOV_RSP8_RBX[] = {0x48, 0x89, 0x5C, 0x24, 0x08};
+// lea rbx, [rip + disp32]
+unsigned char LEA_RBX_RIP[] = {0x48, 0x8D, 0x1D, 0x00, 0x00, 0x00, 0x00};
+// mov [rsp + 16], rbx
+unsigned char MOV_RSP16_RBX[] = {0x48, 0x89, 0x5C, 0x24, 0x10};
+
 // mov [rsp], imm
 unsigned char WRITE_SP_IMM[] = {0xC7, 0x04, 0x24, 0xAA, 0xAA, 0xAA, 0xAA};
 // mov [rsp+4], imm
@@ -258,12 +278,8 @@ void X86Assembler::TranslateJmp(ModuleInfo *module,
   }
   size_t cmp_offset = module->instrumented_code_allocated;
 
-  // je label
-  tinyinst_.WriteCode(module, JE, sizeof(JE));
-  FixDisp4(module, sizeof(JMP));
-
-  // jmp previous_list_head
-  tinyinst_.WriteCode(module, JMP, sizeof(JMP));
+  // jne previous_list_head (fallthrough on hit: 0 taken branches)
+  tinyinst_.WriteCode(module, JNE, sizeof(JNE));
   FixDisp4(module, (int32_t)((int64_t)previous_offset -
                              (int64_t)module->instrumented_code_allocated));
 
@@ -288,8 +304,17 @@ void X86Assembler::TranslateJmp(ModuleInfo *module,
   tinyinst_.InstrumentEdge(module, target_module, breakpoint_info.source_bb,
                            original_target);
 
-  if (target_module == module) {
-    // Direct relative jump for intra-module targets (avoids 2nd indirect branch)
+  bool use_direct_jmp = (target_module == module);
+  if (!use_direct_jmp && !target_module && tinyinst_.child_ptr_size == 8) {
+    int64_t rel = (int64_t)actual_target -
+                  (int64_t)(tinyinst_.GetCurrentInstrumentedAddress(module) + sizeof(JMP));
+    if (llabs(rel) <= 0x7FFFFFFF) {
+      use_direct_jmp = true;
+    }
+  }
+
+  if (use_direct_jmp) {
+    // Direct relative jump for intra-module or nearby external targets
     tinyinst_.WriteCode(module, JMP, sizeof(JMP));
     FixDisp4(module, (int32_t)((int64_t)actual_target -
                                (int64_t)tinyinst_.GetCurrentInstrumentedAddress(module)));
@@ -471,6 +496,22 @@ void X86Assembler::MovIndirectTarget(ModuleInfo *module,
   tinyinst_.WriteCode(module, encoded, olen);
 }
 
+// Emits a shared per-module global jumptable hash + lookup dispatch stub
+void X86Assembler::EmitGlobalJumptableDispatch(ModuleInfo *module,
+                                               size_t jumptable_address_offset,
+                                               size_t *dispatch_offset_out) {
+  if (tinyinst_.child_ptr_size != 8) return;
+  *dispatch_offset_out = module->instrumented_code_allocated;
+  tinyinst_.WriteCode(module, MOV_RBXRAX, sizeof(MOV_RBXRAX));
+  tinyinst_.WriteCode(module, SHR_RBX_1, sizeof(SHR_RBX_1));
+  tinyinst_.WriteCode(module, AND_RBX, sizeof(AND_RBX));
+  FixDisp4(module, (int32_t)((JUMPTABLE_SIZE - 1) * tinyinst_.child_ptr_size));
+  tinyinst_.WriteCode(module, ADD_RBXRIPRELATIVE, sizeof(ADD_RBXRIPRELATIVE));
+  FixDisp4(module, (int32_t)((int64_t)jumptable_address_offset -
+                             (int64_t)module->instrumented_code_allocated));
+  tinyinst_.WriteCode(module, JMP_B, sizeof(JMP_B));
+}
+
 // translates indirect jump or call
 // using global jumptable
 void X86Assembler::InstrumentGlobalIndirect(ModuleInfo *module,
@@ -503,86 +544,110 @@ void X86Assembler::InstrumentGlobalIndirect(ModuleInfo *module,
 
     MovIndirectTarget(module, inst, instruction_address, stack_offset);
 
-    // cmp rax, [rip + disp_to_ic_orig_slot]
-    tinyinst_.WriteCode(module, CMP_RAX, sizeof(CMP_RAX));
-    size_t cmp_end_offset = module->instrumented_code_allocated;
+    // 2-entry polymorphic inline cache
+    size_t cmp_end_offset[2];
+    size_t jne_end_offset[2];
+    size_t ic_hit_offset[2];
+    size_t ic_jmp_disp_offset[2];
 
-    // jne short ic_miss
-    unsigned char JNE_SHORT[] = {0x75, 0x00};
-    tinyinst_.WriteCode(module, JNE_SHORT, sizeof(JNE_SHORT));
-    size_t jne_end_offset = module->instrumented_code_allocated;
+    for (int slot = 0; slot < 2; slot++) {
+      tinyinst_.WriteCode(module, CMP_RAX, sizeof(CMP_RAX));
+      cmp_end_offset[slot] = module->instrumented_code_allocated;
 
-    // ic_hit: restore rax (and flags if needed) + direct jmp rel32
-    size_t ic_hit_offset = module->instrumented_code_allocated;
-    if (use_icall_fast) {
-      tinyinst_.WriteCode(module, POP_A, sizeof(POP_A));
-    } else {
-      tinyinst_.WriteCode(module, POP_AF, sizeof(POP_AF));
+      tinyinst_.WriteCode(module, JNE_SHORT, sizeof(JNE_SHORT));
+      jne_end_offset[slot] = module->instrumented_code_allocated;
+
+      ic_hit_offset[slot] = module->instrumented_code_allocated;
+      if (use_icall_fast) {
+        tinyinst_.WriteCode(module, POP_A, sizeof(POP_A));
+      } else {
+        tinyinst_.WriteCode(module, POP_AF, sizeof(POP_AF));
+      }
+      if (tinyinst_.sp_offset) {
+        OffsetStack(module, tinyinst_.sp_offset);
+      }
+      tinyinst_.WriteCode(module, JMP, sizeof(JMP));
+      ic_jmp_disp_offset[slot] = module->instrumented_code_allocated - 4;
+
+      if (slot == 0) {
+        *(int8_t *)(module->instrumented_code_local + jne_end_offset[0] - 1) =
+            (int8_t)(module->instrumented_code_allocated - jne_end_offset[0]);
+      }
     }
-    if (tinyinst_.sp_offset) {
-      OffsetStack(module, tinyinst_.sp_offset);
-    }
-    tinyinst_.WriteCode(module, JMP, sizeof(JMP));
-    size_t ic_jmp_disp_offset = module->instrumented_code_allocated - 4;
 
-    // Check if we can pre-populate this callsite IC from previous runs
+    // Pre-populate slots from previous runs if available
     uint32_t callsite_rva = (uint32_t)(instruction_address - module->min_address);
-    uint64_t pre_orig = 0;
-    bool pre_populated = false;
+    uint64_t pre_orig[2] = {0, 0};
+    uint8_t pre_count = 0;
     auto known_it = module->known_ic_targets.find(callsite_rva);
     if (known_it != module->known_ic_targets.end()) {
-      auto bb_it = module->basic_blocks.find(known_it->second);
-      if (bb_it != module->basic_blocks.end()) {
-        size_t trans_addr = (size_t)module->instrumented_code_remote + bb_it->second;
-        size_t jmp_end_remote = (size_t)module->instrumented_code_remote + ic_jmp_disp_offset + 4;
-        int64_t rel = (int64_t)trans_addr - (int64_t)jmp_end_remote;
-        if (llabs(rel) <= 0x7FFFFFFF) {
-          *(int32_t *)(module->instrumented_code_local + ic_jmp_disp_offset) = (int32_t)rel;
-          pre_orig = (uint64_t)(module->min_address + known_it->second);
-          pre_populated = true;
+      for (uint8_t i = 0; i < known_it->second.count && pre_count < 2; i++) {
+        uint32_t rva = known_it->second.rva[i];
+        auto bb_it = module->basic_blocks.find(rva);
+        if (bb_it != module->basic_blocks.end()) {
+          size_t trans_addr = (size_t)module->instrumented_code_remote + bb_it->second;
+          size_t jmp_end_remote = (size_t)module->instrumented_code_remote + ic_jmp_disp_offset[pre_count] + 4;
+          int64_t rel = (int64_t)trans_addr - (int64_t)jmp_end_remote;
+          if (llabs(rel) <= 0x7FFFFFFF) {
+            *(int32_t *)(module->instrumented_code_local + ic_jmp_disp_offset[pre_count]) = (int32_t)rel;
+            pre_orig[pre_count] = (uint64_t)(module->min_address + rva);
+            pre_count++;
+          }
         }
       }
     }
 
-    // ic_miss: 1-byte `push rbx` if pre-populated, else 1-byte int3 (patched to 0x53 on first miss)
+    // ic_miss: 1-byte `push rbx` if both slots pre-populated, else 1-byte int3
     size_t ic_miss_offset = module->instrumented_code_allocated;
-    *(int8_t *)(module->instrumented_code_local + jne_end_offset - 1) =
-        (int8_t)(ic_miss_offset - jne_end_offset);
+    *(int8_t *)(module->instrumented_code_local + jne_end_offset[1] - 1) =
+        (int8_t)(ic_miss_offset - jne_end_offset[1]);
     size_t ic_miss_remote = 0;
-    if (pre_populated) {
+    if (pre_count == 2) {
       tinyinst_.WriteCode(module, PUSH_B, sizeof(PUSH_B));
     } else {
       ic_miss_remote = Breakpoint(module);
     }
 
-    // Global jumptable lookup (stack now has [flags,] rax, rbx)
-    tinyinst_.WriteCode(module, MOV_RBXRAX, sizeof(MOV_RBXRAX));
-    tinyinst_.WriteCode(module, SHR_RBX_1, sizeof(SHR_RBX_1));
-    tinyinst_.WriteCode(module, AND_RBX, sizeof(AND_RBX));
-    FixDisp4(module, (int32_t)((JUMPTABLE_SIZE - 1) * tinyinst_.child_ptr_size));
+    size_t dispatch_off = use_icall_fast ? module->jt_icall_dispatch_offset
+                                         : module->jt_dispatch_offset;
+    if (dispatch_off) {
+      tinyinst_.WriteCode(module, JMP, sizeof(JMP));
+      FixDisp4(module, (int32_t)((int64_t)dispatch_off -
+                                 (int64_t)module->instrumented_code_allocated));
+    } else {
+      tinyinst_.WriteCode(module, MOV_RBXRAX, sizeof(MOV_RBXRAX));
+      tinyinst_.WriteCode(module, SHR_RBX_1, sizeof(SHR_RBX_1));
+      tinyinst_.WriteCode(module, AND_RBX, sizeof(AND_RBX));
+      FixDisp4(module, (int32_t)((JUMPTABLE_SIZE - 1) * tinyinst_.child_ptr_size));
 
-    size_t jt_addr_off = use_icall_fast ? module->jumptable_icall_address_offset
-                                        : module->jumptable_address_offset;
-    tinyinst_.WriteCode(module, ADD_RBXRIPRELATIVE, sizeof(ADD_RBXRIPRELATIVE));
-    FixDisp4(module, (int32_t)((int64_t)jt_addr_off -
-                               (int64_t)module->instrumented_code_allocated));
-    tinyinst_.WriteCode(module, JMP_B, sizeof(JMP_B));
+      size_t jt_addr_off = use_icall_fast ? module->jumptable_icall_address_offset
+                                          : module->jumptable_address_offset;
+      tinyinst_.WriteCode(module, ADD_RBXRIPRELATIVE, sizeof(ADD_RBXRIPRELATIVE));
+      FixDisp4(module, (int32_t)((int64_t)jt_addr_off -
+                                 (int64_t)module->instrumented_code_allocated));
+      tinyinst_.WriteCode(module, JMP_B, sizeof(JMP_B));
+    }
 
-    // 8-byte cached original target slot (initialized to 0)
-    size_t ic_orig_slot_offset = module->instrumented_code_allocated;
-    *(int32_t *)(module->instrumented_code_local + cmp_end_offset - 4) =
-        (int32_t)((int64_t)ic_orig_slot_offset - (int64_t)cmp_end_offset);
-    tinyinst_.WritePointer(module, (size_t)pre_orig);
+    size_t ic_orig_slot_offset[2];
+    for (int slot = 0; slot < 2; slot++) {
+      ic_orig_slot_offset[slot] = module->instrumented_code_allocated;
+      *(int32_t *)(module->instrumented_code_local + cmp_end_offset[slot] - 4) =
+          (int32_t)((int64_t)ic_orig_slot_offset[slot] - (int64_t)cmp_end_offset[slot]);
+      tinyinst_.WritePointer(module, (size_t)pre_orig[slot]);
+    }
 
-    if (!pre_populated) {
+    if (pre_count < 2) {
       InlineCacheInfo ic_info;
       ic_info.ic_miss_offset = ic_miss_offset;
-      ic_info.ic_hit_offset = ic_hit_offset;
-      ic_info.ic_jmp_disp_offset = ic_jmp_disp_offset;
-      ic_info.ic_orig_slot_offset = ic_orig_slot_offset;
+      for (int slot = 0; slot < 2; slot++) {
+        ic_info.ic_hit_offset[slot] = ic_hit_offset[slot];
+        ic_info.ic_jmp_disp_offset[slot] = ic_jmp_disp_offset[slot];
+        ic_info.ic_orig_slot_offset[slot] = ic_orig_slot_offset[slot];
+        ic_info.populated_orig[slot] = (size_t)pre_orig[slot];
+      }
       ic_info.callsite_rva = callsite_rva;
       ic_info.preserve_flags = !use_icall_fast;
-      ic_info.populated = false;
+      ic_info.populated_count = pre_count;
       module->br_ic_populate[ic_miss_remote] = ic_info;
     }
     return;
@@ -616,10 +681,15 @@ void X86Assembler::InstrumentGlobalIndirect(ModuleInfo *module,
     tinyinst_.WriteCode(module, PUSH_B, sizeof(PUSH_B));
   }
 
-  // mov rbx, rax
-  // shr rbx, 1 (x64: utilize all 8-byte slots for 16-byte aligned targets)
-  // and rbx, (JUMPTABLE_SIZE - 1) * child_ptr_size
   if (tinyinst_.child_ptr_size == 8) {
+    size_t dispatch_off = use_icall_fast ? module->jt_icall_dispatch_offset
+                                         : module->jt_dispatch_offset;
+    if (dispatch_off) {
+      tinyinst_.WriteCode(module, JMP, sizeof(JMP));
+      FixDisp4(module, (int32_t)((int64_t)dispatch_off -
+                                 (int64_t)module->instrumented_code_allocated));
+      return;
+    }
     tinyinst_.WriteCode(module, MOV_RBXRAX, sizeof(MOV_RBXRAX));
     tinyinst_.WriteCode(module, SHR_RBX_1, sizeof(SHR_RBX_1));
     tinyinst_.WriteCode(module, AND_RBX, sizeof(AND_RBX));
@@ -644,6 +714,141 @@ void X86Assembler::InstrumentGlobalIndirect(ModuleInfo *module,
 
   // jmp RBX
   tinyinst_.WriteCode(module, JMP_B, sizeof(JMP_B));
+}
+
+// Direct-call 2-entry polymorphic inline cache for x64 indirect CALLs
+// Eliminates `call +5; jmp return_address` sandwich on hit and falls through to return_address.
+void X86Assembler::InstrumentGlobalIndirectCallDirect(
+    ModuleInfo *module,
+    Instruction &inst,
+    size_t instruction_address,
+    const char *return_address,
+    std::vector<char *> *queue,
+    std::vector<std::pair<uint32_t, uint32_t>> *offset_fixes) {
+  tinyinst_.WriteCode(module, PUSH_A, sizeof(PUSH_A));
+  int32_t stack_offset = tinyinst_.child_ptr_size;
+  MovIndirectTarget(module, inst, instruction_address, stack_offset);
+
+  size_t cmp_end_offset[2];
+  size_t jne_end_offset[2];
+  size_t ic_hit_offset[2];
+  size_t ic_jmp_disp_offset[2];
+  size_t ret_jmp_end_offset[2];
+
+  for (int slot = 0; slot < 2; slot++) {
+    tinyinst_.WriteCode(module, CMP_RAX, sizeof(CMP_RAX));
+    cmp_end_offset[slot] = module->instrumented_code_allocated;
+
+    tinyinst_.WriteCode(module, JNE_SHORT, sizeof(JNE_SHORT));
+    jne_end_offset[slot] = module->instrumented_code_allocated;
+
+    ic_hit_offset[slot] = module->instrumented_code_allocated;
+    tinyinst_.WriteCode(module, POP_A, sizeof(POP_A));
+    tinyinst_.WriteCode(module, CALL, sizeof(CALL));
+    ic_jmp_disp_offset[slot] = module->instrumented_code_allocated - 4;
+
+    size_t ret_site_remote = tinyinst_.GetCurrentInstrumentedAddress(module);
+    tinyinst_.OnReturnAddress(module, (size_t)return_address, ret_site_remote);
+
+    tinyinst_.WriteCode(module, JMP_SHORT, sizeof(JMP_SHORT));
+    ret_jmp_end_offset[slot] = module->instrumented_code_allocated;
+
+    if (slot == 0) {
+      *(int8_t *)(module->instrumented_code_local + jne_end_offset[0] - 1) =
+          (int8_t)(module->instrumented_code_allocated - jne_end_offset[0]);
+    }
+  }
+
+  // Pre-populate slots from previous runs if available
+  uint32_t callsite_rva = (uint32_t)(instruction_address - module->min_address);
+  uint64_t pre_orig[2] = {0, 0};
+  uint8_t pre_count = 0;
+  auto known_it = module->known_ic_targets.find(callsite_rva);
+  if (known_it != module->known_ic_targets.end()) {
+    for (uint8_t i = 0; i < known_it->second.count && pre_count < 2; i++) {
+      uint32_t rva = known_it->second.rva[i];
+      auto bb_it = module->basic_blocks.find(rva);
+      if (bb_it != module->basic_blocks.end()) {
+        size_t trans_addr = (size_t)module->instrumented_code_remote + bb_it->second;
+        size_t jmp_end_remote = (size_t)module->instrumented_code_remote + ic_jmp_disp_offset[pre_count] + 4;
+        int64_t rel = (int64_t)trans_addr - (int64_t)jmp_end_remote;
+        if (llabs(rel) <= 0x7FFFFFFF) {
+          *(int32_t *)(module->instrumented_code_local + ic_jmp_disp_offset[pre_count]) = (int32_t)rel;
+          pre_orig[pre_count] = (uint64_t)(module->min_address + rva);
+          pre_count++;
+        }
+      }
+    }
+  }
+
+  // ic_miss: build [orig_rbx, saved_rax, after_ic] on stack and jump to shared icall dispatch
+  size_t ic_miss_offset = module->instrumented_code_allocated;
+  *(int8_t *)(module->instrumented_code_local + jne_end_offset[1] - 1) =
+      (int8_t)(ic_miss_offset - jne_end_offset[1]);
+  size_t ic_miss_remote = 0;
+  if (pre_count == 2) {
+    tinyinst_.WriteCode(module, PUSH_B, sizeof(PUSH_B));
+  } else {
+    ic_miss_remote = Breakpoint(module);
+  }
+  tinyinst_.WriteCode(module, PUSH_RSP_MEM, sizeof(PUSH_RSP_MEM));
+  tinyinst_.WriteCode(module, MOV_RBX_RSP16, sizeof(MOV_RBX_RSP16));
+  tinyinst_.WriteCode(module, MOV_RSP8_RBX, sizeof(MOV_RSP8_RBX));
+  tinyinst_.WriteCode(module, LEA_RBX_RIP, sizeof(LEA_RBX_RIP));
+  size_t lea_end_offset = module->instrumented_code_allocated;
+  tinyinst_.WriteCode(module, MOV_RSP16_RBX, sizeof(MOV_RSP16_RBX));
+  tinyinst_.WriteCode(module, JMP, sizeof(JMP));
+  FixDisp4(module, (int32_t)((int64_t)module->jt_icall_dispatch_offset -
+                             (int64_t)module->instrumented_code_allocated));
+
+  size_t ic_orig_slot_offset[2];
+  for (int slot = 0; slot < 2; slot++) {
+    ic_orig_slot_offset[slot] = module->instrumented_code_allocated;
+    *(int32_t *)(module->instrumented_code_local + cmp_end_offset[slot] - 4) =
+        (int32_t)((int64_t)ic_orig_slot_offset[slot] - (int64_t)cmp_end_offset[slot]);
+    tinyinst_.WritePointer(module, (size_t)pre_orig[slot]);
+  }
+
+  // after_ic: return continuation
+  size_t after_ic_offset = module->instrumented_code_allocated;
+  *(int8_t *)(module->instrumented_code_local + ret_jmp_end_offset[0] - 1) =
+      (int8_t)(after_ic_offset - ret_jmp_end_offset[0]);
+  *(int8_t *)(module->instrumented_code_local + ret_jmp_end_offset[1] - 1) =
+      (int8_t)(after_ic_offset - ret_jmp_end_offset[1]);
+  *(int32_t *)(module->instrumented_code_local + lea_end_offset - 4) =
+      (int32_t)((int64_t)after_ic_offset - (int64_t)lea_end_offset);
+
+  size_t after_ic_remote = tinyinst_.GetCurrentInstrumentedAddress(module);
+  tinyinst_.OnReturnAddress(module, (size_t)return_address, after_ic_remote);
+
+  if (pre_count < 2) {
+    InlineCacheInfo ic_info;
+    ic_info.ic_miss_offset = ic_miss_offset;
+    for (int slot = 0; slot < 2; slot++) {
+      ic_info.ic_hit_offset[slot] = ic_hit_offset[slot];
+      ic_info.ic_jmp_disp_offset[slot] = ic_jmp_disp_offset[slot];
+      ic_info.ic_orig_slot_offset[slot] = ic_orig_slot_offset[slot];
+      ic_info.populated_orig[slot] = (size_t)pre_orig[slot];
+    }
+    ic_info.callsite_rva = callsite_rva;
+    ic_info.preserve_flags = false;
+    ic_info.populated_count = pre_count;
+    module->br_ic_populate[ic_miss_remote] = ic_info;
+  }
+
+  uint32_t ret_off = (uint32_t)((size_t)return_address - (size_t)(module->min_address));
+  if (module->basic_blocks.find(ret_off) == module->basic_blocks.end() &&
+      tinyinst_.GetRegion(module, (size_t)return_address)) {
+    tinyinst_.fallthrough_next = (char *)return_address;
+  } else {
+    tinyinst_.WriteCode(module, JMP, sizeof(JMP));
+    tinyinst_.FixOffsetOrEnqueue(
+        module,
+        ret_off,
+        (uint32_t)(module->instrumented_code_allocated - 4),
+        queue,
+        offset_fixes);
+  }
 }
 
 // translates indirect jump or call
@@ -1121,14 +1326,21 @@ void X86Assembler::HandleBasicBlockEnd(
         return;
       }
 
-      // jmp target_address
-      tinyinst_.WriteCode(module, JMP, sizeof(JMP));
+      uint32_t target_off =
+          (uint32_t)((size_t)target_address - (size_t)(module->min_address));
+      if (module->basic_blocks.find(target_off) == module->basic_blocks.end() &&
+          tinyinst_.GetRegion(module, (size_t)target_address)) {
+        tinyinst_.fallthrough_next = (char *)target_address;
+      } else {
+        // jmp target_address
+        tinyinst_.WriteCode(module, JMP, sizeof(JMP));
 
-      tinyinst_.FixOffsetOrEnqueue(
-          module,
-          (uint32_t)((size_t)target_address - (size_t)(module->min_address)),
-          (uint32_t)(module->instrumented_code_allocated - 4), queue,
-          offset_fixes);
+        tinyinst_.FixOffsetOrEnqueue(
+            module,
+            target_off,
+            (uint32_t)(module->instrumented_code_allocated - 4), queue,
+            offset_fixes);
+      }
 
     } else {
       TinyInst::IndirectInstrumentation ii_mode =
@@ -1263,29 +1475,39 @@ void X86Assembler::HandleBasicBlockEnd(
                                        (size_t)address);
 
         } else {
-          //   call label
-          //   jmp return_address
-          //  label:
-          //    <indirect instrumentation>
+          if (tinyinst_.child_ptr_size == 8 &&
+              tinyinst_.sp_offset == 0 &&
+              ii_mode == TinyInst::IndirectInstrumentation::II_GLOBAL &&
+              !tinyinst_.HasEdgeInstrumentation() &&
+              module->jt_icall_dispatch_offset != 0) {
+            InstrumentGlobalIndirectCallDirect(
+                module, inst, (size_t)address + last_offset,
+                return_address, queue, offset_fixes);
+          } else {
+            //   call label
+            //   jmp return_address
+            //  label:
+            //    <indirect instrumentation>
 
-          tinyinst_.WriteCode(module, CALL, sizeof(CALL));
-          FixDisp4(module, sizeof(JMP));
+            tinyinst_.WriteCode(module, CALL, sizeof(CALL));
+            FixDisp4(module, sizeof(JMP));
 
-          size_t translated_return_address = tinyinst_.GetCurrentInstrumentedAddress(module);
-          tinyinst_.OnReturnAddress(module, (size_t)return_address, translated_return_address);
+            size_t translated_return_address = tinyinst_.GetCurrentInstrumentedAddress(module);
+            tinyinst_.OnReturnAddress(module, (size_t)return_address, translated_return_address);
 
-          tinyinst_.WriteCode(module, JMP, sizeof(JMP));
+            tinyinst_.WriteCode(module, JMP, sizeof(JMP));
 
-          tinyinst_.FixOffsetOrEnqueue(
-              module,
-              (uint32_t)((size_t)return_address -
-                         (size_t)(module->min_address)),
-              (uint32_t)(module->instrumented_code_allocated - 4), queue,
-              offset_fixes);
+            tinyinst_.FixOffsetOrEnqueue(
+                module,
+                (uint32_t)((size_t)return_address -
+                           (size_t)(module->min_address)),
+                (uint32_t)(module->instrumented_code_allocated - 4), queue,
+                offset_fixes);
 
-          tinyinst_.InstrumentIndirect(module, inst,
-                                       (size_t)address + last_offset, ii_mode,
-                                       (size_t)address);
+            tinyinst_.InstrumentIndirect(module, inst,
+                                         (size_t)address + last_offset, ii_mode,
+                                         (size_t)address);
+          }
         }
 
       } else {

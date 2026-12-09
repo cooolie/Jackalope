@@ -87,6 +87,8 @@ void ModuleInfo::ClearInstrumentation() {
   jumptable_address_offset = 0;
   jumptable_icall_offset = 0;
   jumptable_icall_address_offset = 0;
+  jt_dispatch_offset = 0;
+  jt_icall_dispatch_offset = 0;
 
   invalid_instructions.clear();
   outside_jumps.clear();
@@ -178,6 +180,8 @@ void TinyInst::InitGlobalJumptable(ModuleInfo *module) {
   WritePointer(module, (size_t)module->instrumented_code_remote + module->jumptable_offset);
 
   assembler_->Breakpoint(module);
+  assembler_->EmitGlobalJumptableDispatch(
+      module, module->jumptable_address_offset, &module->jt_dispatch_offset);
 
 #ifndef ARM64
   if (child_ptr_size == 8) {
@@ -196,6 +200,9 @@ void TinyInst::InitGlobalJumptable(ModuleInfo *module) {
     WritePointer(module, (size_t)module->instrumented_code_remote + module->jumptable_icall_offset);
 
     assembler_->Breakpoint(module);
+    assembler_->EmitGlobalJumptableDispatch(
+        module, module->jumptable_icall_address_offset,
+        &module->jt_icall_dispatch_offset);
   }
 #endif
 
@@ -418,70 +425,89 @@ bool TinyInst::HandleIndirectJMPBreakpoint(void *address) {
     auto ic_iter = module->br_ic_populate.find((size_t)address);
     if (ic_iter != module->br_ic_populate.end()) {
       InlineCacheInfo &ic = ic_iter->second;
-      if (ic.populated) {
+      if (ic.populated_count >= 2) {
         // Another thread in a multithreaded target already patched 0xCC -> 0x53
         SetRegister(ARCH_PC, (size_t)address);
         return true;
       }
-      ic.populated = true;
 
       size_t original_address = GetRegister(ORIG_ADDR_REG);
-      ModuleInfo *target_module = GetModule(original_address);
+      if (ic.populated_count == 1 && ic.populated_orig[0] == original_address) {
+        size_t continue_address = (size_t)module->instrumented_code_remote + ic.ic_hit_offset[0];
+        ModuleInfo *tm = GetModule(original_address);
+        if (tm) {
+          continue_address = unwind_generator->MaybeRedirectExecution(tm, continue_address);
+        }
+        SetRegister(ARCH_PC, continue_address);
+        return true;
+      }
 
-      // Patch 0xCC (int3) -> 0x53 (push rbx) so future misses fall straight into global jumptable
-      module->instrumented_code_local[ic.ic_miss_offset] = 0x53;
-      CommitCode(module, ic.ic_miss_offset, 1);
+      uint8_t slot = ic.populated_count;
+      ModuleInfo *target_module = GetModule(original_address);
+      size_t target_addr = 0;
+      bool can_cache = false;
 
       if (target_module == module) {
-        size_t translated_address = GetTranslatedAddress(module, original_address);
-        size_t jmp_end_remote = (size_t)module->instrumented_code_remote + ic.ic_jmp_disp_offset + 4;
-        int64_t rel = (int64_t)translated_address - (int64_t)jmp_end_remote;
-        if (llabs(rel) <= 0x7FFFFFFF) {
-          *(int32_t *)(module->instrumented_code_local + ic.ic_jmp_disp_offset) = (int32_t)rel;
-          CommitCode(module, ic.ic_jmp_disp_offset, 4);
-#if defined(_MSC_VER)
-          MemoryBarrier();
-#else
-          __sync_synchronize();
-#endif
-          *(uint64_t *)(module->instrumented_code_local + ic.ic_orig_slot_offset) = (uint64_t)original_address;
-          CommitCode(module, ic.ic_orig_slot_offset, 8);
-
-          uint32_t target_rva = (uint32_t)(original_address - module->min_address);
-          module->known_ic_targets[ic.callsite_rva] = target_rva;
-          if (ic.preserve_flags) {
-            module->known_indirect_rvas.insert(target_rva);
-          } else {
-            module->known_icall_rvas.insert(target_rva);
-          }
-
-          size_t continue_address = (size_t)module->instrumented_code_remote + ic.ic_hit_offset;
-          continue_address = unwind_generator->MaybeRedirectExecution(target_module, continue_address);
-          SetRegister(ARCH_PC, continue_address);
-          return true;
-        }
+        target_addr = GetTranslatedAddress(module, original_address);
+        can_cache = true;
       } else if (!target_module && !IsAddressInAnyInstrumentedModule(original_address) &&
                  resolved_hooks.find(original_address) == resolved_hooks.end()) {
-        size_t jmp_end_remote = (size_t)module->instrumented_code_remote + ic.ic_jmp_disp_offset + 4;
-        int64_t rel = (int64_t)original_address - (int64_t)jmp_end_remote;
+        target_addr = original_address;
+        can_cache = true;
+      }
+
+      if (can_cache) {
+        size_t jmp_end_remote = (size_t)module->instrumented_code_remote + ic.ic_jmp_disp_offset[slot] + 4;
+        int64_t rel = (int64_t)target_addr - (int64_t)jmp_end_remote;
         if (llabs(rel) <= 0x7FFFFFFF) {
-          *(int32_t *)(module->instrumented_code_local + ic.ic_jmp_disp_offset) = (int32_t)rel;
-          CommitCode(module, ic.ic_jmp_disp_offset, 4);
+          if (slot == 1) {
+            // Second and final slot: patch 0xCC -> 0x53 (push rbx) so 3rd+ targets hit global jumptable
+            module->instrumented_code_local[ic.ic_miss_offset] = 0x53;
+            CommitCode(module, ic.ic_miss_offset, 1);
+          }
+          *(int32_t *)(module->instrumented_code_local + ic.ic_jmp_disp_offset[slot]) = (int32_t)rel;
+          CommitCode(module, ic.ic_jmp_disp_offset[slot], 4);
 #if defined(_MSC_VER)
           MemoryBarrier();
 #else
           __sync_synchronize();
 #endif
-          *(uint64_t *)(module->instrumented_code_local + ic.ic_orig_slot_offset) = (uint64_t)original_address;
-          CommitCode(module, ic.ic_orig_slot_offset, 8);
+          *(uint64_t *)(module->instrumented_code_local + ic.ic_orig_slot_offset[slot]) = (uint64_t)original_address;
+          CommitCode(module, ic.ic_orig_slot_offset[slot], 8);
 
-          size_t continue_address = (size_t)module->instrumented_code_remote + ic.ic_hit_offset;
+          ic.populated_orig[slot] = original_address;
+          ic.populated_count = slot + 1;
+
+          if (target_module == module) {
+            uint32_t target_rva = (uint32_t)(original_address - module->min_address);
+            KnownICTargets &known = module->known_ic_targets[ic.callsite_rva];
+            if (known.count == 0) {
+              known.rva[0] = target_rva;
+              known.count = 1;
+            } else if (known.count == 1 && known.rva[0] != target_rva) {
+              known.rva[1] = target_rva;
+              known.count = 2;
+            }
+            if (ic.preserve_flags) {
+              module->known_indirect_rvas.insert(target_rva);
+            } else {
+              module->known_icall_rvas.insert(target_rva);
+            }
+          }
+
+          size_t continue_address = (size_t)module->instrumented_code_remote + ic.ic_hit_offset[slot];
+          if (target_module) {
+            continue_address = unwind_generator->MaybeRedirectExecution(target_module, continue_address);
+          }
           SetRegister(ARCH_PC, continue_address);
           return true;
         }
       }
 
       // Cross-module or out-of-range: re-execute at ic_miss (now `push rbx`) into global jumptable
+      module->instrumented_code_local[ic.ic_miss_offset] = 0x53;
+      CommitCode(module, ic.ic_miss_offset, 1);
+      ic.populated_count = 2;
       SetRegister(ARCH_PC, (size_t)address);
       return true;
     }
@@ -1200,7 +1226,7 @@ void TinyInst::InstrumentModule(ModuleInfo *module) {
   {
 #ifndef ARM64
     if (child_ptr_size == 8) {
-      module->instrumented_code_size += 2 * child_ptr_size * JUMPTABLE_SIZE + 64;
+      module->instrumented_code_size += 2 * child_ptr_size * JUMPTABLE_SIZE + 128;
     } else {
       module->instrumented_code_size += child_ptr_size * JUMPTABLE_SIZE;
     }

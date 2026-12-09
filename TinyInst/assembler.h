@@ -79,6 +79,10 @@ class Assembler {
   virtual void InstrumentGlobalIndirect(ModuleInfo *module,
                                         Instruction &inst,
                                         size_t instruction_address) = 0;
+
+  virtual void EmitGlobalJumptableDispatch(ModuleInfo *module,
+                                           size_t jumptable_address_offset,
+                                           size_t *dispatch_offset_out) {}
   virtual void FixOffset(ModuleInfo *module,
                  uint32_t jmp_offset,
                  uint32_t target_offset) = 0;

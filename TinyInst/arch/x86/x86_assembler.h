@@ -73,6 +73,9 @@ class X86Assembler : public Assembler {
   void InstrumentGlobalIndirect(ModuleInfo *module,
                                 Instruction &inst,
                                 size_t instruction_address) override;
+  void EmitGlobalJumptableDispatch(ModuleInfo *module,
+                                   size_t jumptable_address_offset,
+                                   size_t *dispatch_offset_out) override;
   void FixOffset(ModuleInfo *module,
                  uint32_t jmp_offset,
                  uint32_t target_offset) override;
@@ -90,6 +93,13 @@ class X86Assembler : public Assembler {
                      size_t instruction_address,
                      TinyInst::IndirectInstrumentation mode,
                      size_t bb_address);
+  void InstrumentGlobalIndirectCallDirect(
+      ModuleInfo *module,
+      Instruction &inst,
+      size_t instruction_address,
+      const char *return_address,
+      std::vector<char *> *queue,
+      std::vector<std::pair<uint32_t, uint32_t>> *offset_fixes);
   void PushReturnAddress(ModuleInfo *module, uint64_t return_address);
 
   int xed_mmode_;
