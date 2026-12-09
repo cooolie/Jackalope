@@ -116,7 +116,7 @@ The following command line arguments are supported:
 
 `-iterations_per_round` - Number of times to mutate and run a sample from the corpus before moving on to the next sample. Defaults to 1000. You might consider decreasing this value for very slow targets.
 
-`-deterministic_mutations` - Use deterministic in addition to nondeterninistic mutations. Defaults to true unless the `-server` flag is used.
+`-deterministic_mutations` - Use deterministic in addition to nondeterninistic mutations. Defaults to false.
 
 `-deterministic_only` - Prioritize deterministic mutations. Note: even with this flag, the fuzzer is still going to use nondeterministic mutations, but only after all deterministic mutations have been exhausted. It might be useful when running with a `-server` to have a single client instance perform deterministic mutations.
 

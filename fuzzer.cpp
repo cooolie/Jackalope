@@ -19,6 +19,16 @@ limitations under the License.
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include <algorithm>
+#include <chrono>
+#if defined(WIN32) || defined(_WIN32) || defined(__WIN32)
+#include <windows.h>
+#endif
+
+static inline uint64_t GetCurTimeUs() {
+  return (uint64_t)std::chrono::duration_cast<std::chrono::microseconds>(
+      std::chrono::steady_clock::now().time_since_epoch()).count();
+}
 #include <ctype.h>
 #if !defined(WIN32) && !defined(_WIN32) && !defined(__WIN32)
 #include <strings.h>
@@ -144,6 +154,7 @@ void Fuzzer::ParseOptions(int argc, char **argv) {
 
   keep_samples_in_memory = GetBinaryOption("-keep_samples_in_memory", argc, argv, true);
   quiet = GetBinaryOption("-quiet", argc, argv, false);
+  adaptive_sched = GetBinaryOption("-adaptive_sched", argc, argv, true);
 
   track_ranges = GetBinaryOption("-track_ranges", argc, argv, false);
 
@@ -249,6 +260,7 @@ void Fuzzer::Run(int argc, char **argv) {
   total_execs.store(0, std::memory_order_relaxed);
   coverage_epoch.store(0, std::memory_order_relaxed);
   total_fuzzer_offsets.store(0, std::memory_order_relaxed);
+  global_avg_exec_us.store(0, std::memory_order_relaxed);
 
   ParseOptions(argc, argv);
 
@@ -473,6 +485,9 @@ void Fuzzer::SaveSample(ThreadContext *tc, Sample *sample, uint32_t init_timeout
   new_entry->sample_index = saved_index;
   new_entry->sample_filename = filename;
   new_entry->ranges = ranges;
+  if (tc->last_sample_exec_us > 0.0) {
+    new_entry->avg_exec_us = tc->last_sample_exec_us;
+  }
 
   if (!keep_samples_in_memory) {
     new_sample->filename = outfile;
@@ -492,8 +507,15 @@ RunResult Fuzzer::RunSample(ThreadContext *tc, Sample *sample, int *has_new_cove
   }
 
   Coverage initialCoverage;
+  tc->last_sample_exec_us = 0.0;
 
+  uint64_t init_start_us = (adaptive_sched && coverage_reproduce_retries == 0 && state == INPUT_SAMPLE_PROCESSING)
+      ? GetCurTimeUs() : 0;
   RunResult result = RunSampleAndGetCoverage(tc, sample, &initialCoverage, init_timeout, timeout);
+  if (init_start_us) {
+    uint64_t dt = GetCurTimeUs() - init_start_us;
+    tc->last_sample_exec_us = (dt > 0) ? (double)dt : 1.0;
+  }
 
   if (result != OK) return result;
 
@@ -521,8 +543,13 @@ RunResult Fuzzer::RunSample(ThreadContext *tc, Sample *sample, int *has_new_cove
   for (int i = 0; i < coverage_reproduce_retries; i++) {
     Coverage retryCoverage, tmpCoverage;
 
+    uint64_t retry_start_us = (adaptive_sched && i == coverage_reproduce_retries - 1) ? GetCurTimeUs() : 0;
     result = RunSampleAndGetCoverage(tc, sample, &retryCoverage, init_timeout, timeout);
     if (result != OK) return result;
+    if (retry_start_us) {
+      uint64_t dt = GetCurTimeUs() - retry_start_us;
+      tc->last_sample_exec_us = (dt > 0) ? (double)dt : 1.0;
+    }
 
     // printf("Retry %d, coverage:\n", i);
     // PrintCoverage(retryCoverage);
@@ -761,6 +788,22 @@ void Fuzzer::SynchronizeAndGetJob(ThreadContext* tc, FuzzerJob* job) {
 
   if (state == INPUT_SAMPLE_PROCESSING) {
     if (input_files.empty() && !samples_pending) {
+      if (adaptive_sched && !all_entries.empty()) {
+        std::vector<double> init_times;
+        init_times.reserve(all_entries.size());
+        for (SampleQueueEntry* e : all_entries) {
+          if (!e->discarded && e->avg_exec_us > 0.0) {
+            init_times.push_back(e->avg_exec_us);
+          }
+        }
+        if (!init_times.empty()) {
+          size_t mid = init_times.size() / 2;
+          std::nth_element(init_times.begin(), init_times.begin() + mid, init_times.end());
+          uint64_t med_us = (uint64_t)init_times[mid];
+          if (med_us < 1) med_us = 1;
+          global_avg_exec_us.store(med_us, std::memory_order_relaxed);
+        }
+      }
       if (server) {
         if(!skip_initial_server_sync) {
           server_mutex.Lock();
@@ -933,6 +976,10 @@ void Fuzzer::FuzzJob(ThreadContext* tc, FuzzerJob* job) {
 
   Sample mutated_sample;
   uint32_t round_iter = 0;
+  uint32_t iters_since_cov = 0;
+  uint64_t round_start_us = adaptive_sched ? GetCurTimeUs() : 0;
+  double base_us = adaptive_sched ? (double)global_avg_exec_us.load(std::memory_order_relaxed) : 0.0;
+  bool is_slow_entry = (base_us > 0.0 && entry->avg_exec_us > base_us * 1.5);
   while (1) {
     if ((round_iter++ & 31) == 0) {
       SyncThreadCoverage(tc);
@@ -949,6 +996,12 @@ void Fuzzer::FuzzJob(ThreadContext* tc, FuzzerJob* job) {
       AdjustSamplePriority(tc, entry, has_new_coverage);
     }
     tc->mutator->NotifyResult(result, has_new_coverage);
+
+    if (has_new_coverage) {
+      iters_since_cov = 0;
+    } else {
+      iters_since_cov++;
+    }
 
     if (!job->shared_borrow) {
       entry->num_runs++;
@@ -980,6 +1033,30 @@ void Fuzzer::FuzzJob(ThreadContext* tc, FuzzerJob* job) {
       size_t diff_offset = entry->sample->FindFirstDiff(mutated_sample);
       tc->mutator->AddHotOffset(entry->context, diff_offset);
     }
+
+    if (adaptive_sched && base_us > 0.0 && round_iter >= 16 && iters_since_cov >= 16 &&
+        (is_slow_entry || (round_iter & 7) == 0)) {
+      uint64_t elapsed_us = GetCurTimeUs() - round_start_us;
+      if ((double)elapsed_us > base_us * 64.0 &&
+          (double)elapsed_us > base_us * (double)round_iter * 1.5) {
+        break;
+      }
+    }
+  }
+
+  if (adaptive_sched && round_iter > 0) {
+    uint64_t elapsed_us = GetCurTimeUs() - round_start_us;
+    double sample_exec_us = (double)elapsed_us / (double)round_iter;
+    if (!job->shared_borrow) {
+      entry->avg_exec_us = (entry->avg_exec_us <= 0.0)
+          ? sample_exec_us
+          : (0.8 * entry->avg_exec_us + 0.2 * sample_exec_us);
+    }
+    uint64_t new_us = (uint64_t)sample_exec_us;
+    if (new_us < 1) new_us = 1;
+    uint64_t cur_avg = global_avg_exec_us.load(std::memory_order_relaxed);
+    uint64_t updated_avg = (cur_avg == 0) ? new_us : ((cur_avg * 15 + new_us) / 16);
+    global_avg_exec_us.store(updated_avg, std::memory_order_relaxed);
   }
 
   if (temp_ctx) {
@@ -1049,9 +1126,12 @@ void Fuzzer::SaveState(ThreadContext *tc) {
   output_mutex.Lock();
   coverage_mutex.Lock();
   RebuildFuzzerCoverageLocked();
+  Coverage cov_snapshot = fuzzer_coverage;
+  coverage_mutex.Unlock();
  
   std::string out_file = DirJoin(out_dir, std::string("state.dat"));
-  FILE *fp = fopen(out_file.c_str(), "wb");
+  std::string tmp_file = out_file + ".tmp";
+  FILE *fp = fopen(tmp_file.c_str(), "wb");
   if (!fp) {
     FATAL("Error saving state");
   }
@@ -1061,7 +1141,7 @@ void Fuzzer::SaveState(ThreadContext *tc) {
   uint64_t execs_val = total_execs.load(std::memory_order_relaxed);
   fwrite(&execs_val, sizeof(execs_val), 1, fp);
 
-  WriteCoverageBinary(fuzzer_coverage, fp);
+  WriteCoverageBinary(cov_snapshot, fp);
   
   tc->mutator->SaveGlobalState(fp);
   
@@ -1079,11 +1159,29 @@ void Fuzzer::SaveState(ThreadContext *tc) {
   uint64_t sentry = 0x66757a7a73746174;
   fwrite(&sentry, sizeof(sentry), 1, fp);
 
-  fclose(fp);
-  
-  if(dump_coverage) DumpCoverage();
+  // optional backward-compatible timing metadata block: hex('timestat')
+  uint64_t timing_magic = 0x74696d6573746174ULL;
+  fwrite(&timing_magic, sizeof(timing_magic), 1, fp);
+  uint64_t saved_global_avg_us = global_avg_exec_us.load(std::memory_order_relaxed);
+  fwrite(&saved_global_avg_us, sizeof(saved_global_avg_us), 1, fp);
+  fwrite(&num_entries, sizeof(num_entries), 1, fp);
+  for (SampleQueueEntry *entry : all_entries) {
+    double avg_us = entry->avg_exec_us;
+    fwrite(&avg_us, sizeof(avg_us), 1, fp);
+  }
 
-  coverage_mutex.Unlock();
+  fclose(fp);
+#if defined(WIN32) || defined(_WIN32) || defined(__WIN32)
+  MoveFileExA(tmp_file.c_str(), out_file.c_str(), MOVEFILE_REPLACE_EXISTING);
+#else
+  rename(tmp_file.c_str(), out_file.c_str());
+#endif
+
+  if(dump_coverage) {
+    std::string cov_file = DirJoin(out_dir, "coverage.txt");
+    WriteCoverage(cov_snapshot, cov_file.c_str());
+  }
+
   output_mutex.Unlock();
 }
 
@@ -1152,6 +1250,36 @@ void Fuzzer::RestoreState(ThreadContext *tc) {
     FATAL("State could not be restored correctly");
   }
 
+  uint64_t timing_magic = 0;
+  if (fread(&timing_magic, sizeof(timing_magic), 1, fp) == 1 &&
+      timing_magic == 0x74696d6573746174ULL) {
+    uint64_t saved_global_avg_us = 0;
+    uint64_t timing_entries = 0;
+    if (fread(&saved_global_avg_us, sizeof(saved_global_avg_us), 1, fp) == 1 &&
+        fread(&timing_entries, sizeof(timing_entries), 1, fp) == 1 &&
+        timing_entries == all_entries.size()) {
+      std::vector<double> restored_times;
+      restored_times.reserve(all_entries.size());
+      for (uint64_t i = 0; i < timing_entries; i++) {
+        double avg_us = 0.0;
+        if (fread(&avg_us, sizeof(avg_us), 1, fp) != 1) break;
+        all_entries[i]->avg_exec_us = avg_us;
+        if (!all_entries[i]->discarded && avg_us > 0.0) {
+          restored_times.push_back(avg_us);
+        }
+      }
+      if (!restored_times.empty()) {
+        size_t mid = restored_times.size() / 2;
+        std::nth_element(restored_times.begin(), restored_times.begin() + mid, restored_times.end());
+        uint64_t med_us = (uint64_t)restored_times[mid];
+        if (med_us < 1) med_us = 1;
+        global_avg_exec_us.store(med_us, std::memory_order_relaxed);
+      } else if (saved_global_avg_us > 0) {
+        global_avg_exec_us.store(saved_global_avg_us, std::memory_order_relaxed);
+      }
+    }
+  }
+
   fclose(fp);
   
   coverage_mutex.Unlock();
@@ -1159,8 +1287,21 @@ void Fuzzer::RestoreState(ThreadContext *tc) {
 }
 
 void Fuzzer::AdjustSamplePriority(ThreadContext *tc, SampleQueueEntry *entry, int found_new_coverage) {
-  if (found_new_coverage) entry->priority = 0;
-  else entry->priority--;
+  if (found_new_coverage) {
+    entry->priority = 0;
+  } else if (adaptive_sched && entry->avg_exec_us > 0.0) {
+    double base_us = (double)global_avg_exec_us.load(std::memory_order_relaxed);
+    if (base_us >= 1.0) {
+      double penalty = entry->avg_exec_us / base_us;
+      if (penalty < 0.25) penalty = 0.25;
+      if (penalty > 4.0) penalty = 4.0;
+      entry->priority -= penalty;
+    } else {
+      entry->priority--;
+    }
+  } else {
+    entry->priority--;
+  }
 }
 
 Fuzzer::ThreadContext *Fuzzer::CreateThreadContext(int argc, char **argv, int thread_id) {

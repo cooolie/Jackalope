@@ -88,6 +88,7 @@ public:
     size_t synced_cov_epoch = 0;
     uint64_t pending_execs = 0;
     uint64_t last_log_time_ms = 0;
+    double last_sample_exec_us = 0.0;
 
     ~ThreadContext();
   };
@@ -116,7 +117,7 @@ protected:
     SampleQueueEntry() : sample(NULL), context(NULL),
       priority(0), sample_index(0), num_runs(0),
       num_crashes(0), num_hangs(0), num_newcoverage(0),
-      discarded(0), active_workers(0) {}
+      discarded(0), active_workers(0), avg_exec_us(0.0) {}
 
     void Save(FILE *fp);
     void Load(FILE *fp);
@@ -134,6 +135,7 @@ protected:
     uint64_t num_newcoverage;
     int32_t discarded;
     size_t active_workers;
+    double avg_exec_us;
   };
   
   struct CmpEntryPtrs
@@ -252,6 +254,7 @@ protected:
   std::vector<CoverageDelta> coverage_changelog;
   std::atomic<size_t> coverage_epoch{0};
   std::atomic<size_t> total_fuzzer_offsets{0};
+  std::atomic<uint64_t> global_avg_exec_us{0};
 
   Mutex server_mutex;
   CoverageClient *server;
@@ -272,6 +275,7 @@ protected:
 
   bool keep_samples_in_memory;
   bool quiet;
+  bool adaptive_sched;
 
   bool track_ranges;
 

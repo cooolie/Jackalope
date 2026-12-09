@@ -30,14 +30,9 @@ class BinaryFuzzer : public Fuzzer {
 };
 
 Mutator * BinaryFuzzer::CreateMutator(int argc, char **argv, ThreadContext *tc) {
-  bool use_deterministic_mutations = true;
-  if(GetBinaryOption("-server", argc, argv, false)) {
-    // don't do deterministic mutation if a server is specified
-    use_deterministic_mutations = false;
-  }
-  use_deterministic_mutations = GetBinaryOption("-deterministic_mutations",
-                                                argc, argv,
-                                                use_deterministic_mutations);
+  bool use_deterministic_mutations = GetBinaryOption("-deterministic_mutations",
+                                                     argc, argv,
+                                                     false);
 
   bool deterministic_only = GetBinaryOption("-deterministic_only",
                                             argc, argv,
