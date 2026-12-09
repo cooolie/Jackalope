@@ -20,8 +20,68 @@ limitations under the License.
 #include "tinyinstinstrumentation.h"
 #include "litecov.h"
 
+#include <cstdint>
+#include <iomanip>
 #include <sstream>
+#include <string>
 
+namespace {
+
+std::string SanitizeCrashComponent(const std::string &input, size_t max_len) {
+  std::string out;
+  out.reserve(input.size() < max_len ? input.size() : max_len);
+  for (char ch : input) {
+    if (out.size() >= max_len) break;
+    if ((ch >= '0' && ch <= '9') ||
+        (ch >= 'a' && ch <= 'z') ||
+        (ch >= 'A' && ch <= 'Z') ||
+        ch == '-' || ch == '_') {
+      out.push_back(ch);
+    } else {
+      out.push_back('_');
+    }
+  }
+  return out;
+}
+
+bool IsPoisonPattern32(uint32_t value) {
+  switch (value) {
+  case 0x41414141u:
+  case 0xdeadbeefu:
+  case 0xfeeefeeeu:
+  case 0xddddddddu:
+  case 0xccccccccu:
+  case 0xcdcdcdcdu:
+  case 0xbaadf00du:
+  case 0xababababu:
+    return true;
+  default:
+    return false;
+  }
+}
+
+std::string ClassifyFaultAddress(void *access_address) {
+  uintptr_t addr = (uintptr_t)access_address;
+  if (addr == 0) return "null";
+  if (addr < 0x10000u) return "near_null";
+
+  if (sizeof(uintptr_t) == 8) {
+    uint64_t addr64 = (uint64_t)addr;
+    if (addr64 >= 0xffffffffffff0000ULL) return "near_null";
+    if (IsPoisonPattern32((uint32_t)addr64) || IsPoisonPattern32((uint32_t)(addr64 >> 32))) {
+      return "badptr";
+    }
+    if (addr64 >= 0x0000800000000000ULL) return "noncanonical";
+  } else {
+    uint32_t addr32 = (uint32_t)addr;
+    if (addr32 >= 0xffff0000u) return "near_null";
+    if (IsPoisonPattern32(addr32)) return "badptr";
+  }
+
+  return "oob";
+}
+
+}  // namespace
 
 void TinyInstInstrumentation::Init(int argc, char **argv) {
   instrumentation = new LiteCov();
@@ -166,22 +226,69 @@ std::string TinyInstInstrumentation::GetCrashName() {
   std::stringstream stream;
   switch (exception.type) {
   case LiteCov::ExceptionType::ACCESS_VIOLATION:
-    stream << "access_violation";
+    if (exception.maybe_execute_violation && !exception.maybe_write_violation) {
+      stream << "av_exec";
+    } else if (exception.maybe_write_violation && !exception.maybe_execute_violation) {
+      stream << "av_write";
+    } else if (!exception.maybe_write_violation && !exception.maybe_execute_violation) {
+      stream << "av_read";
+    } else {
+      stream << "av";
+    }
     break;
   case LiteCov::ExceptionType::ILLEGAL_INSTRUCTION:
-    stream << "illegal_instruction";
+    stream << "illegal_insn";
     break;
   case LiteCov::ExceptionType::STACK_OVERFLOW:
     stream << "stack_overflow";
     break;
   default:
-    stream << "other";
+    switch (exception.exception_code) {
+    case 0xC0000374u:
+      stream << "heap_corruption";
+      break;
+    case 0xC0000409u:
+      stream << "stack_overrun";
+      break;
+    case 0xC0000094u:
+      stream << "div_zero";
+      break;
+    case 0xC0000096u:
+      stream << "priv_insn";
+      break;
+    case 0x40000015u:
+      stream << "fatal_exit";
+      break;
+    default:
+      if (exception.exception_code != 0) {
+        stream << "other_0x" << std::hex << exception.exception_code << std::dec;
+      } else {
+        stream << "other";
+      }
+      break;
+    }
     break;
   }
+
   stream << "_";
-  stream << AnonymizeAddress(exception.ip);
-  stream << "_";
-  stream << AnonymizeAddress(exception.access_address);
+  if (!exception.module_name.empty()) {
+    stream << SanitizeCrashComponent(exception.module_name, 48)
+           << "-0x" << std::hex << exception.module_offset << std::dec;
+  } else {
+    stream << "unknown-" << SanitizeCrashComponent(AnonymizeAddress(exception.ip), 24);
+  }
+
+  if (exception.type == LiteCov::ExceptionType::ACCESS_VIOLATION) {
+    stream << "_" << ClassifyFaultAddress(exception.access_address);
+  }
+
+  if (exception.has_stack_hash) {
+    stream << "_stk"
+           << std::hex << std::setw(6) << std::setfill('0')
+           << (exception.stack_hash & 0xffffffu)
+           << std::dec;
+  }
+
   return stream.str();
 }
 

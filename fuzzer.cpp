@@ -360,14 +360,21 @@ RunResult Fuzzer::RunSampleAndGetCoverage(ThreadContext *tc, Sample *sample, Cov
   // save crashes and hangs immediately when they are detected
   if (result == CRASH) {
     string crash_desc = tc->instrumentation->GetCrashName();
+    bool is_flaky = false;
     
     if (crash_reproduce_retries > 0) {
         if (TryReproduceCrash(tc, sample, init_timeout, timeout) == CRASH) {
             // get a hopefully better name
             crash_desc = tc->instrumentation->GetCrashName();
         } else {
-            crash_desc = "flaky_" + crash_desc;
+            is_flaky = true;
         }
+    }
+
+    if (is_flaky) {
+      crash_desc = "crash_flaky_" + crash_desc;
+    } else if (crash_desc.rfind("crash_", 0) != 0) {
+      crash_desc = "crash_" + crash_desc;
     }
     
     bool should_save_crash = false;

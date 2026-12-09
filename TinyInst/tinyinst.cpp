@@ -999,12 +999,19 @@ void TinyInst::OnCrashed(Exception *exception_record) {
 
   printf("Exception in instrumented module %s %p\n", module->module_name.c_str(), module->module_header);
   size_t offset = (size_t)address - (size_t)module->instrumented_code_remote;
+  if (exception_record->module_name.empty()) {
+    exception_record->module_name = module->module_name;
+    exception_record->module_offset = offset;
+  }
 
   if(full_address_map && !module->address_map.empty()) {
     auto iter = module->address_map.upper_bound((size_t)address);
     if(iter != module->address_map.begin()) {
       --iter;
       printf("Original exception address (could be incorrect): %p\n", (void *)iter->second);
+      if (iter->second >= (size_t)module->module_header) {
+        exception_record->module_offset = iter->second - (size_t)module->module_header;
+      }
     }
   }
   

@@ -174,11 +174,16 @@ public:
   };
 
   struct Exception {
-    ExceptionType type;
-    void *ip;
-    bool maybe_write_violation;
-    bool maybe_execute_violation;
-    void *access_address;
+    ExceptionType type = OTHER;
+    uint32_t exception_code = 0;
+    void *ip = nullptr;
+    bool maybe_write_violation = false;
+    bool maybe_execute_violation = false;
+    void *access_address = nullptr;
+    std::string module_name;
+    size_t module_offset = 0;
+    uint32_t stack_hash = 0;
+    bool has_stack_hash = false;
   };
 
   Exception GetLastException() {

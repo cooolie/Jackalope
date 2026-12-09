@@ -19,6 +19,9 @@ limitations under the License.
 #include <stdio.h>
 #include <stdbool.h>
 #include <inttypes.h>
+#include <cctype>
+#include <mutex>
+#include <vector>
 
 #include "windows.h"
 #include "psapi.h"
@@ -46,6 +49,12 @@ void Debugger::DeleteBreakpoints() {
 void Debugger::CreateException(EXCEPTION_RECORD *win_exception_record,
                                Exception *exception)
 {
+  exception->exception_code = win_exception_record->ExceptionCode;
+  exception->module_name.clear();
+  exception->module_offset = 0;
+  exception->stack_hash = 0;
+  exception->has_stack_hash = false;
+
   switch (win_exception_record->ExceptionCode) {
   case EXCEPTION_BREAKPOINT:
   case 0x4000001f:
@@ -79,6 +88,160 @@ void Debugger::CreateException(EXCEPTION_RECORD *win_exception_record,
     }
 
     exception->access_address = (void *)(win_exception_record->ExceptionInformation[1]);
+  }
+}
+
+namespace {
+
+struct LoadedModuleInfo {
+  uint64_t base;
+  uint64_t end;
+  std::string name;
+};
+
+bool ResolveAddressToModule(uint64_t addr,
+                            const std::vector<LoadedModuleInfo> &modules,
+                            std::string *module_name,
+                            size_t *module_offset) {
+  for (const auto &mod : modules) {
+    if (addr >= mod.base && addr < mod.end) {
+      *module_name = mod.name;
+      *module_offset = (size_t)(addr - mod.base);
+      return true;
+    }
+  }
+  return false;
+}
+
+uint32_t Fnv1aUpdate(uint32_t hash, const void *data, size_t len) {
+  const unsigned char *bytes = (const unsigned char *)data;
+  for (size_t i = 0; i < len; i++) {
+    hash ^= bytes[i];
+    hash *= 16777619u;
+  }
+  return hash;
+}
+
+}  // namespace
+
+void Debugger::CaptureCrashInfo(Exception *exception) {
+  if (!exception || !child_handle) return;
+
+  std::vector<LoadedModuleInfo> loaded_modules;
+  std::vector<HMODULE> module_handles(256);
+  DWORD needed = 0;
+  while (true) {
+    DWORD storage_bytes = (DWORD)(module_handles.size() * sizeof(HMODULE));
+    if (!EnumProcessModulesEx(child_handle,
+                              module_handles.data(),
+                              storage_bytes,
+                              &needed,
+                              LIST_MODULES_ALL)) {
+      needed = 0;
+      break;
+    }
+    if (needed <= storage_bytes) break;
+    module_handles.resize(needed / sizeof(HMODULE) + 16);
+  }
+
+  DWORD num_modules = needed / sizeof(HMODULE);
+  loaded_modules.reserve(num_modules);
+  for (DWORD i = 0; i < num_modules; i++) {
+    MODULEINFO mod_info = {};
+    if (!GetModuleInformation(child_handle, module_handles[i], &mod_info, sizeof(mod_info))) {
+      continue;
+    }
+    char base_name[MAX_PATH] = {};
+    if (GetModuleBaseNameA(child_handle, module_handles[i], base_name, sizeof(base_name)) == 0) {
+      continue;
+    }
+    LoadedModuleInfo entry;
+    entry.base = (uint64_t)(uintptr_t)mod_info.lpBaseOfDll;
+    entry.end = entry.base + (uint64_t)mod_info.SizeOfImage;
+    entry.name = base_name;
+    loaded_modules.push_back(std::move(entry));
+  }
+
+  ResolveAddressToModule((uint64_t)(uintptr_t)exception->ip,
+                         loaded_modules,
+                         &exception->module_name,
+                         &exception->module_offset);
+
+  HANDLE thread_handle = GetThreadHandle(thread_id);
+  if (!thread_handle) return;
+
+  CONTEXT ctx = {};
+  ctx.ContextFlags = CONTEXT_FULL;
+  if (!GetThreadContext(thread_handle, &ctx)) return;
+
+  static std::mutex dbghelp_mutex;
+  std::lock_guard<std::mutex> lock(dbghelp_mutex);
+
+  SymSetOptions(SYMOPT_DEFERRED_LOADS);
+  bool sym_initialized = (SymInitialize(child_handle, NULL, TRUE) != FALSE);
+
+  STACKFRAME64 frame = {};
+  DWORD machine_type = 0;
+#ifdef _WIN64
+  machine_type = IMAGE_FILE_MACHINE_AMD64;
+  frame.AddrPC.Offset = ctx.Rip;
+  frame.AddrFrame.Offset = ctx.Rbp;
+  frame.AddrStack.Offset = ctx.Rsp;
+#else
+  machine_type = IMAGE_FILE_MACHINE_I386;
+  frame.AddrPC.Offset = ctx.Eip;
+  frame.AddrFrame.Offset = ctx.Ebp;
+  frame.AddrStack.Offset = ctx.Esp;
+#endif
+  frame.AddrPC.Mode = AddrModeFlat;
+  frame.AddrFrame.Mode = AddrModeFlat;
+  frame.AddrStack.Mode = AddrModeFlat;
+
+  uint32_t hash = 2166136261u;
+  int hashed_frames = 0;
+  const int max_frames = 5;
+
+  for (int depth = 0; depth < max_frames; depth++) {
+    if (!StackWalk64(machine_type,
+                     child_handle,
+                     thread_handle,
+                     &frame,
+                     &ctx,
+                     NULL,
+                     sym_initialized ? SymFunctionTableAccess64 : NULL,
+                     sym_initialized ? SymGetModuleBase64 : NULL,
+                     NULL)) {
+      break;
+    }
+    uint64_t pc = frame.AddrPC.Offset;
+    if (pc == 0 || pc == PERSIST_END_EXCEPTION) break;
+
+    std::string frame_mod;
+    size_t frame_rva = 0;
+    if (ResolveAddressToModule(pc, loaded_modules, &frame_mod, &frame_rva)) {
+      for (char &ch : frame_mod) {
+        ch = (char)std::tolower((unsigned char)ch);
+      }
+      hash = Fnv1aUpdate(hash, frame_mod.data(), frame_mod.size());
+      uint64_t rva64 = (uint64_t)frame_rva;
+      hash = Fnv1aUpdate(hash, &rva64, sizeof(rva64));
+      hashed_frames++;
+    } else if (depth == 0) {
+      uint16_t page_off = (uint16_t)(pc & 0xfff);
+      hash = Fnv1aUpdate(hash, &page_off, sizeof(page_off));
+      hashed_frames++;
+    } else {
+      break;
+    }
+  }
+
+  if (sym_initialized) {
+    SymCleanup(child_handle);
+  }
+
+  if (hashed_frames > 0) {
+    exception->stack_hash = hash;
+    exception->has_stack_hash = true;
   }
 }
 
@@ -2014,7 +2177,10 @@ DebuggerStatus Debugger::ProcessDebugEvent(LPDEBUG_EVENT DebugEv, bool killing, 
   case EXCEPTION_DEBUG_EVENT:
     if (!killing) {
       ret = HandleExceptionInternal(&DebugEv->u.Exception.ExceptionRecord);
-      if (ret == DEBUGGER_CRASHED) OnCrashed(&last_exception);
+      if (ret == DEBUGGER_CRASHED) {
+        CaptureCrashInfo(&last_exception);
+        OnCrashed(&last_exception);
+      }
       if (ret != DEBUGGER_CONTINUE) return ret;
     } else {
       dbg_continue_status = DBG_EXCEPTION_NOT_HANDLED;
