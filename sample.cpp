@@ -29,17 +29,19 @@ Sample::Sample() {
   size = 0;
   capacity = 0;
   bytes = NULL;
+  external_buffer = false;
 }
 
 Sample::~Sample() {
-  if(bytes) free(bytes);
+  if(bytes && !external_buffer) free(bytes);
 }
 
 void Sample::Clear() {
-  if (bytes) free(bytes);
+  if (bytes && !external_buffer) free(bytes);
   bytes = NULL;
   size = 0;
   capacity = 0;
+  external_buffer = false;
   filename.clear();
 }
 
@@ -49,6 +51,7 @@ Sample::Sample(const Sample &in) {
   bytes = capacity ? (char *)malloc(capacity) : NULL;
   if (size) memcpy(bytes, in.bytes, size);
   filename = in.filename;
+  external_buffer = false;
 }
 
 Sample& Sample::operator= (const Sample &in) {
@@ -71,9 +74,10 @@ int Sample::Load() {
 }
 
 void Sample::FreeMemory() {
-  if (bytes) free(bytes);
+  if (bytes && !external_buffer) free(bytes);
   bytes = NULL;
   capacity = 0;
+  external_buffer = false;
 }
 
 void Sample::EnsureLoaded() {
@@ -117,12 +121,39 @@ void Sample::EnsureCapacity(size_t needed) {
   if (needed <= capacity) return;
   size_t new_cap = capacity ? capacity * 2 : 64;
   if (new_cap < needed) new_cap = needed;
-  char *new_bytes = (char *)realloc(bytes, new_cap);
+  char *new_bytes = NULL;
+  if (external_buffer) {
+    new_bytes = (char *)malloc(new_cap);
+    if (new_bytes && size) memcpy(new_bytes, bytes, size);
+    external_buffer = false;
+  } else {
+    new_bytes = (char *)realloc(bytes, new_cap);
+  }
   if (!new_bytes) {
     FATAL("Out of memory allocating sample buffer (%zu bytes)", new_cap);
   }
   bytes = new_bytes;
   capacity = new_cap;
+}
+
+void Sample::AttachExternalBuffer(char *buf, size_t cap) {
+  if (bytes && !external_buffer) free(bytes);
+  bytes = buf;
+  capacity = cap;
+  size = 0;
+  external_buffer = (buf != NULL);
+}
+
+void Sample::DetachExternalBuffer() {
+  if (!external_buffer) return;
+  char *copy = size ? (char *)malloc(size) : NULL;
+  if (size && !copy) {
+    FATAL("Out of memory detaching sample buffer (%zu bytes)", size);
+  }
+  if (size) memcpy(copy, bytes, size);
+  bytes = copy;
+  capacity = size;
+  external_buffer = false;
 }
 
 void Sample::Assign(const Sample &in) {

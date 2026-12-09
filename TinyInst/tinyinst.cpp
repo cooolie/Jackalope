@@ -74,6 +74,7 @@ void ModuleInfo::ClearInstrumentation() {
 
   instrumented_code_size = 0;
   instrumented_code_allocated = 0;
+  instrumented_code_cold_end = 0;
 
   basic_blocks.clear();
   address_map.clear();
@@ -266,12 +267,23 @@ void TinyInst::FlushDeferredCommits(ModuleInfo *module) {
 
 // Checks if there is sufficient space and writes code at the current offset
 void TinyInst::WriteCode(ModuleInfo *module, void *data, size_t size) {
-  if (module->instrumented_code_allocated + size > module->instrumented_code_size) {
+  size_t limit = module->instrumented_code_cold_end ? module->instrumented_code_cold_end : module->instrumented_code_size;
+  if (module->instrumented_code_allocated + size > limit) {
     FATAL("Insufficient memory allocated for instrumented code");
   }
 
   memcpy(module->instrumented_code_local + module->instrumented_code_allocated, data, size);
   module->instrumented_code_allocated += size;
+}
+
+size_t TinyInst::AllocateColdCode(ModuleInfo *module, size_t size) {
+  size = (size + 7) & ~(size_t)7;
+  if (module->instrumented_code_cold_end < size ||
+      module->instrumented_code_cold_end - size < module->instrumented_code_allocated) {
+    FATAL("Insufficient memory allocated for cold instrumented code");
+  }
+  module->instrumented_code_cold_end -= size;
+  return module->instrumented_code_cold_end;
 }
 
 // Checks if there is sufficient space and writes code at the chosen offset
@@ -289,7 +301,8 @@ void TinyInst::WriteCodeAtOffset(ModuleInfo *module, size_t offset, void *data, 
 
 // writes a pointer to the instrumented code
 void TinyInst::WritePointer(ModuleInfo *module, size_t value) {
-  if (module->instrumented_code_allocated + child_ptr_size > module->instrumented_code_size) {
+  size_t limit = module->instrumented_code_cold_end ? module->instrumented_code_cold_end : module->instrumented_code_size;
+  if (module->instrumented_code_allocated + child_ptr_size > limit) {
     FATAL("Insufficient memory allocated for instrumented code");
   }
 
@@ -567,10 +580,14 @@ bool TinyInst::HandleIndirectJMPBreakpoint(void *address) {
     list_head_offset = module->jumptable_offset +
                        (original_address & ((JUMPTABLE_SIZE - 1) * child_ptr_size));
 #else
-    size_t hash_addr = (child_ptr_size == 8) ? (original_address >> 1) : original_address;
     size_t table_base = preserve_flags ? module->jumptable_offset : module->jumptable_icall_offset;
-    list_head_offset = table_base +
-                       (hash_addr & ((JUMPTABLE_SIZE - 1) * child_ptr_size));
+    if (child_ptr_size == 8) {
+      size_t hash_idx = (original_address ^ (original_address >> 12)) & (JUMPTABLE_SIZE - 1);
+      list_head_offset = table_base + hash_idx * 8;
+    } else {
+      list_head_offset = table_base +
+                         (original_address & ((JUMPTABLE_SIZE - 1) * child_ptr_size));
+    }
 #endif
   }
 
@@ -1013,12 +1030,13 @@ ModuleInfo *TinyInst::GetModuleFromInstrumented(size_t address) {
     ModuleInfo *cur_module = *iter;
     if (!cur_module->loaded) continue;
     if (!cur_module->instrumented) continue;
-    if ((address >= (size_t)cur_module->instrumented_code_remote) &&
-        (address < ((size_t)cur_module->instrumented_code_remote +
-                    cur_module->instrumented_code_allocated)))
-    {
+    size_t base = (size_t)cur_module->instrumented_code_remote;
+    if (address >= base &&
+        (address < base + cur_module->instrumented_code_allocated ||
+         (cur_module->instrumented_code_cold_end &&
+          address >= base + cur_module->instrumented_code_cold_end &&
+          address < base + cur_module->instrumented_code_size))) {
       return cur_module;
-      break;
     }
   }
 
@@ -1341,6 +1359,7 @@ void TinyInst::InstrumentModule(ModuleInfo *module) {
   }
 
   module->instrumented_code_allocated = 0;
+  module->instrumented_code_cold_end = module->instrumented_code_size;
   module->jit_rwx = false;
   module->jit_shared = false;
   module->instrumented_code_local = NULL;
@@ -1465,9 +1484,9 @@ void TinyInst::InstrumentModule(ModuleInfo *module) {
         size_t list_head_offset = table_base +
             (orig & ((JUMPTABLE_SIZE - 1) * child_ptr_size));
 #else
-        size_t hash_addr = (child_ptr_size == 8) ? (orig >> 1) : orig;
-        size_t list_head_offset = table_base +
-            (hash_addr & ((JUMPTABLE_SIZE - 1) * child_ptr_size));
+        size_t list_head_offset = (child_ptr_size == 8)
+            ? (table_base + (((orig ^ (orig >> 12)) & (JUMPTABLE_SIZE - 1)) * 8))
+            : (table_base + (orig & ((JUMPTABLE_SIZE - 1) * child_ptr_size)));
 #endif
         AddTranslatedJump(module, module, orig, trans, list_head_offset,
                           empty_bp, true, preserve_flags);
@@ -1649,6 +1668,34 @@ void TinyInst::OnModuleLoaded(void *module, char *module_name) {
   ModuleInfo *instrument_module = IsInstrumentModule(module_name);
   if (instrument_module) {
     OnInstrumentModuleLoaded(module, instrument_module);
+#if defined(WIN32) || defined(_WIN32) || defined(__WIN32)
+  } else if ((patch_module_entries & PatchModuleEntriesValue::DATA) &&
+             !HasEdgeInstrumentation()) {
+    for (ModuleInfo *im : instrumented_modules) {
+      if (!im->instrumented || !im->max_address) continue;
+      std::unordered_map<uint32_t, std::vector<size_t>> new_slots;
+      IndexSingleExternalModuleIAT(module, im->min_address, im->max_address,
+                                   im->executable_ranges, &new_slots, &im->ext_delay_ranges);
+      for (auto &kv : new_slots) {
+        auto &dst = im->ext_iat_slots[kv.first];
+        dst.insert(dst.end(), kv.second.begin(), kv.second.end());
+        if (im->patched_entries_this_run.find(kv.first) != im->patched_entries_this_run.end()) {
+          auto bb_it = im->basic_blocks.find(kv.first);
+          if (bb_it != im->basic_blocks.end()) {
+            size_t orig_val = im->min_address + kv.first;
+            size_t trans_val = (size_t)im->instrumented_code_remote + bb_it->second;
+            for (size_t slot_va : kv.second) {
+              size_t cur_val = 0;
+              RemoteRead((void *)slot_va, &cur_val, child_ptr_size);
+              if (cur_val == orig_val) {
+                RemoteWrite((void *)slot_va, &trans_val, child_ptr_size);
+              }
+            }
+          }
+        }
+      }
+    }
+#endif
   }
 }
 

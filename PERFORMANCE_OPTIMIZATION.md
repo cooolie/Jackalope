@@ -106,6 +106,25 @@
 | **`vp9_single_4t`**（单种子 `01_vp9_8bit.ivf`，4 线程，30s） | 多线程 fuzzing 吞吐与覆盖 | `48,087` execs (`1,602 /s`) · `6,383` offsets · `172` samples | `47,535` execs (`1,584 /s`) · **`6,591` offsets** · **`198` samples** | 覆盖 **+208 offsets**，样本 **+15.1%** |
 | **`test_4t`**（空载桩，4 线程，15s） | 极快目标（<50µs）回归校验 | `1,376,150` execs (`91,743 /s`) | `1,335,408` execs (`89,027 /s`) | 基本持平（-2.9%） |
 
+### 阶段九：P16–P17 冷热分离 PIC、XOR 跳转表哈希、动态 DLL 增量 IAT 与 SHM 零拷贝原地变异
+- **P16a：间接调用 2-entry PIC 冷热分离**（`TinyInst/tinyinst.h/.cpp`、`TinyInst/arch/x86/x86_assembler.cpp`）：
+  - 在 JIT 缓冲区尾部新增 `AllocateColdCode()` 冷区分配器；`InstrumentGlobalIndirectCallDirect` 将 slot-1 检查、`ic_miss` 桩及 `ic_orig_slot[0..1]` 数据移至 72B 冷块，热路径缩减至 ~23B 且 slot-0 命中后直接 fall-through 到 `return_address`（零跳转、无数据污染 L1 I-Cache）。
+- **P16b：全局跳转表 XOR 混合哈希**（`TinyInst/arch/x86/x86_assembler.cpp`、`TinyInst/tinyinst.cpp`）：
+  - 将 x64 全局跳转表哈希由 `(addr >> 4) & mask` 改为 `((addr ^ (addr >> 12)) & (JUMPTABLE_SIZE - 1)) * 8`，消除 `switch` 跳转表相邻 case 碰撞并充分利用 32K 桶位。
+- **P16c：运行期动态加载 DLL 增量 IAT/`.didat` 索引**（`TinyInst/Windows/debugger.h/.cpp`、`TinyInst/tinyinst.cpp`）：
+  - 在 `TinyInst::OnModuleLoaded` 中为动态加载的外部 DLL 增量扫描 IAT 与 `.didat` 延迟加载表，并立即修补已命中入口。
+- **P17：SHM 零拷贝原地变异**（`sample.h/.cpp`、`sampledelivery.h/.cpp`、`fuzzer.cpp`）：
+  - 为 `Sample` 新增 `external_buffer` / `AttachExternalBuffer` / `DetachExternalBuffer`；SHM 模式下 `FuzzJob` 直接在 `shm + 4` 上就地 `AssignBytes` + 变异，`SHMSampleDelivery::DeliverSample` 检测同地址跳过 `memcpy`，在 `MinimizeSample` 入口自动 `DetachExternalBuffer` 保证安全。
+
+#### 同机验证对比（`ba76cac` 基线 vs **P16–P17**，全部 0 崩溃 0 挂起）
+| 基准场景 | 基线 (`ba76cac`) | **P16–P17** | 提升幅度 |
+|---|---:|---:|---|
+| **`test_4t` 256KB 大样本**（4 线程，15s） | `182,534` execs (`12,168 /s`) | **`320,020` execs (`21,334 /s`)** | 吞吐 **+75.3% (1.75x)** |
+| **`vp9_single_4t`**（单种子，4 线程，30s，含最小化） | `48,087` execs (`1,602 /s`) · `6,383` offsets | **`103,669` execs (`3,455 /s`)** · **`8,644` offsets** | 吞吐 **+115.7% (2.16x)** |
+| **`gdi_single_4t`**（单种子，4 线程，30s） | `12,226` execs (`407 /s`) | **`17,012` execs (`531 /s`)** | 吞吐 **+30.5%** |
+| **`litecov_vp9`**（固定单种子，1 线程，1000 iters） | `2.586s` (`386.6 /s`) | **`1.952s` (`512.4 /s`)** | 吞吐 **+32.5%** |
+| **`litecov_gdi`**（固定单种子，1 线程，300 iters） | `4.164s` (`72.0 /s`) | **`1.919s` (`156.4 /s`)** | 吞吐 **+117.2% (2.17x)** |
+
 ---
 
 ## 3. 新增与变更的命令行选项

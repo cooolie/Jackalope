@@ -29,6 +29,7 @@ public:
   char *bytes;
   size_t size;
   size_t capacity;
+  bool external_buffer;
   std::string filename;
 
   Sample();
@@ -55,6 +56,9 @@ public:
   void EnsureCapacity(size_t needed);
   void Assign(const Sample &in);
   void AssignBytes(const Sample &in);
+  void AttachExternalBuffer(char *buf, size_t cap);
+  void DetachExternalBuffer();
+  bool IsExternalBuffer() const { return external_buffer; }
 
   void Append(char *data, size_t size);
 

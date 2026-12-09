@@ -125,6 +125,7 @@ protected:
 
   void WriteCode(ModuleInfo *module, void *data, size_t size);
   void WriteCodeAtOffset(ModuleInfo *module, size_t offset, void *data, size_t size);
+  size_t AllocateColdCode(ModuleInfo *module, size_t size);
   void WritePointer(ModuleInfo *module, size_t value);
   void WritePointerAtOffset(ModuleInfo *module, size_t value, size_t offset);
   size_t ReadPointer(ModuleInfo *module, size_t offset);
@@ -331,6 +332,7 @@ class ModuleInfo {
 
   size_t instrumented_code_size;
   size_t instrumented_code_allocated;
+  size_t instrumented_code_cold_end;
   char *instrumented_code_local;
   char *instrumented_code_remote;
   char *instrumented_code_remote_previous;

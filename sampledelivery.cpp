@@ -24,6 +24,7 @@ int FileSampleDelivery::DeliverSample(Sample *sample) {
 SHMSampleDelivery::SHMSampleDelivery(char *name, size_t size) {
   shmobj.Open(name, size);
   shm = shmobj.GetData();
+  shm_size = shm ? size : 0;
 }
 
 SHMSampleDelivery::~SHMSampleDelivery() {
@@ -34,7 +35,9 @@ int SHMSampleDelivery::DeliverSample(Sample *sample) {
   uint32_t *size_ptr = (uint32_t *)shm;
   unsigned char *data_ptr = shm + 4;
   *size_ptr = (uint32_t)sample->size;
-  memcpy(data_ptr, sample->bytes, sample->size);
+  if (data_ptr != (unsigned char *)sample->bytes && sample->size) {
+    memcpy(data_ptr, sample->bytes, sample->size);
+  }
   return 1;
 }
 

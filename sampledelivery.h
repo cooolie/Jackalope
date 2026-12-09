@@ -27,6 +27,10 @@ public:
 
   // returns nonzero on success
   virtual int DeliverSample(Sample *sample) = 0;
+  virtual unsigned char *GetSHMDataBuffer(size_t *max_size_out) {
+    if (max_size_out) *max_size_out = 0;
+    return NULL;
+  }
 };
 
 class FileSampleDelivery : public SampleDelivery {
@@ -53,9 +57,18 @@ public:
   ~SHMSampleDelivery();
 
   int DeliverSample(Sample *sample);
+  unsigned char *GetSHMDataBuffer(size_t *max_size_out) override {
+    if (!shm || shm_size <= 4) {
+      if (max_size_out) *max_size_out = 0;
+      return NULL;
+    }
+    if (max_size_out) *max_size_out = shm_size - 4;
+    return shm + 4;
+  }
 
 protected:
   SharedMemory shmobj;
   unsigned char *shm;
+  size_t shm_size;
 };
 

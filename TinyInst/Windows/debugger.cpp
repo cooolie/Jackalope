@@ -1141,14 +1141,15 @@ bool Debugger::IndexModuleDataPointers(
   return true;
 }
 
-bool Debugger::IndexExternalModuleIATs(
+bool Debugger::IndexSingleExternalModuleIAT(
+    void *ext_mod_base,
     size_t min_address, size_t max_address,
     const std::list<AddressRange>& executable_ranges,
     std::unordered_map<uint32_t, std::vector<size_t>>* target_to_ext_slots,
     std::vector<std::pair<size_t, size_t>>* ext_delay_ranges) {
-  target_to_ext_slots->clear();
-  if (ext_delay_ranges) ext_delay_ranges->clear();
-  if (!child_handle || min_address >= max_address || executable_ranges.empty()) {
+  size_t mod_base = (size_t)ext_mod_base;
+  if (!child_handle || mod_base == 0 || mod_base == min_address ||
+      min_address >= max_address || executable_ranges.empty()) {
     return false;
   }
   if (child_ptr_size != 8 && child_ptr_size != 4) return false;
@@ -1159,10 +1160,6 @@ bool Debugger::IndexExternalModuleIATs(
     if (r.from < exec_min) exec_min = r.from;
     if (r.to > exec_max) exec_max = r.to;
   }
-
-  HMODULE *modules = NULL;
-  DWORD num_modules = GetLoadedModules(&modules);
-  if (!modules || num_modules == 0) return false;
 
   auto scan_buf = [&](size_t base_va, const unsigned char *buf, size_t sz) {
     for (size_t off = 0; off + child_ptr_size <= sz; off += child_ptr_size) {
@@ -1184,48 +1181,66 @@ bool Debugger::IndexExternalModuleIATs(
   };
 
   std::vector<unsigned char> iat_data;
-  unsigned char headers[4096];
-  for (DWORD m = 0; m < num_modules; m++) {
-    size_t mod_base = (size_t)modules[m];
-    if (mod_base == 0 || mod_base == min_address) continue;
-    size_t iat_min = 0, iat_max = 0;
-    if (GetReadOnlyIAT((void *)mod_base, &iat_min, &iat_max, &iat_data)) {
-      scan_buf(iat_min, iat_data.data(), iat_data.size());
-    }
+  size_t iat_min = 0, iat_max = 0;
+  if (GetReadOnlyIAT((void *)mod_base, &iat_min, &iat_max, &iat_data)) {
+    scan_buf(iat_min, iat_data.data(), iat_data.size());
+  }
 
-    // Also inspect .didat (delay-load IAT) sections for lazy/forwarded DLL calls (e.g. GDI32 -> gdi32full)
-    SIZE_T hdr_read = 0;
-    if (!ReadProcessMemory(child_handle, (LPCVOID)mod_base, headers, sizeof(headers), &hdr_read) ||
-        hdr_read < 0x100) {
-      continue;
-    }
-    DWORD pe_offset = *((DWORD *)(headers + 0x3C));
-    if (pe_offset + 0x18 > hdr_read) continue;
-    unsigned char *pe = headers + pe_offset;
-    if (*((DWORD *)pe) != 0x00004550) continue;
-    WORD num_sections = *((WORD *)(pe + 6));
-    WORD opt_hdr_size = *((WORD *)(pe + 20));
-    size_t sec_table_off = pe_offset + 0x18 + opt_hdr_size;
-    if (sec_table_off + (size_t)num_sections * 40 > hdr_read) continue;
-    for (WORD s = 0; s < num_sections; s++) {
-      unsigned char *sec = headers + sec_table_off + (size_t)s * 40;
-      if (memcmp(sec, ".didat", 6) == 0 && (sec[6] == '\0' || sec[6] == 'a')) {
-        DWORD virt_size = *((DWORD *)(sec + 8));
-        DWORD virt_addr = *((DWORD *)(sec + 12));
-        if (virt_addr != 0 && virt_size >= (DWORD)child_ptr_size && virt_size <= 256 * 1024) {
-          size_t didat_va = mod_base + virt_addr;
-          if (ext_delay_ranges) {
-            ext_delay_ranges->push_back({didat_va, (size_t)virt_size});
-          }
-          iat_data.resize(virt_size);
-          SIZE_T didat_read = 0;
-          if (ReadProcessMemory(child_handle, (LPCVOID)didat_va, iat_data.data(), virt_size, &didat_read) &&
-              didat_read >= child_ptr_size) {
-            scan_buf(didat_va, iat_data.data(), didat_read);
-          }
+  unsigned char headers[4096];
+  SIZE_T hdr_read = 0;
+  if (!ReadProcessMemory(child_handle, (LPCVOID)mod_base, headers, sizeof(headers), &hdr_read) ||
+      hdr_read < 0x100) {
+    return true;
+  }
+  DWORD pe_offset = *((DWORD *)(headers + 0x3C));
+  if (pe_offset + 0x18 > hdr_read) return true;
+  unsigned char *pe = headers + pe_offset;
+  if (*((DWORD *)pe) != 0x00004550) return true;
+  WORD num_sections = *((WORD *)(pe + 6));
+  WORD opt_hdr_size = *((WORD *)(pe + 20));
+  size_t sec_table_off = pe_offset + 0x18 + opt_hdr_size;
+  if (sec_table_off + (size_t)num_sections * 40 > hdr_read) return true;
+  for (WORD s = 0; s < num_sections; s++) {
+    unsigned char *sec = headers + sec_table_off + (size_t)s * 40;
+    if (memcmp(sec, ".didat", 6) == 0 && (sec[6] == '\0' || sec[6] == 'a')) {
+      DWORD virt_size = *((DWORD *)(sec + 8));
+      DWORD virt_addr = *((DWORD *)(sec + 12));
+      if (virt_addr != 0 && virt_size >= (DWORD)child_ptr_size && virt_size <= 256 * 1024) {
+        size_t didat_va = mod_base + virt_addr;
+        if (ext_delay_ranges) {
+          ext_delay_ranges->push_back({didat_va, (size_t)virt_size});
+        }
+        iat_data.resize(virt_size);
+        SIZE_T didat_read = 0;
+        if (ReadProcessMemory(child_handle, (LPCVOID)didat_va, iat_data.data(), virt_size, &didat_read) &&
+            didat_read >= child_ptr_size) {
+          scan_buf(didat_va, iat_data.data(), didat_read);
         }
       }
     }
+  }
+  return true;
+}
+
+bool Debugger::IndexExternalModuleIATs(
+    size_t min_address, size_t max_address,
+    const std::list<AddressRange>& executable_ranges,
+    std::unordered_map<uint32_t, std::vector<size_t>>* target_to_ext_slots,
+    std::vector<std::pair<size_t, size_t>>* ext_delay_ranges) {
+  target_to_ext_slots->clear();
+  if (ext_delay_ranges) ext_delay_ranges->clear();
+  if (!child_handle || min_address >= max_address || executable_ranges.empty()) {
+    return false;
+  }
+  if (child_ptr_size != 8 && child_ptr_size != 4) return false;
+
+  HMODULE *modules = NULL;
+  DWORD num_modules = GetLoadedModules(&modules);
+  if (!modules || num_modules == 0) return false;
+
+  for (DWORD m = 0; m < num_modules; m++) {
+    IndexSingleExternalModuleIAT((void *)modules[m], min_address, max_address,
+                                 executable_ranges, target_to_ext_slots, ext_delay_ranges);
   }
   free(modules);
   return true;

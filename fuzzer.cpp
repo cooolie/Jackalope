@@ -1020,6 +1020,7 @@ void Fuzzer::MinimizeSample(ThreadContext *tc, Sample *sample, Coverage* stable_
   Minimizer* minimizer = tc->minimizer;
   
   if (!minimizer) return;
+  sample->DetachExternalBuffer();
 
   MinimizerContext* context = minimizer->CreateContext(sample);
 
@@ -1395,6 +1396,11 @@ void Fuzzer::FuzzJob(ThreadContext* tc, FuzzerJob* job) {
   job->discard_sample = false;
 
   Sample mutated_sample;
+  size_t shm_cap = 0;
+  unsigned char *shm_buf = tc->sampleDelivery->GetSHMDataBuffer(&shm_cap);
+  if (shm_buf && shm_cap >= Sample::max_size) {
+    mutated_sample.AttachExternalBuffer((char *)shm_buf, shm_cap);
+  }
   uint32_t round_iter = 0;
   uint32_t iters_since_cov = 0;
   uint64_t round_start_us = adaptive_sched ? GetCurTimeUs() : 0;
@@ -1408,6 +1414,9 @@ void Fuzzer::FuzzJob(ThreadContext* tc, FuzzerJob* job) {
     }
     if ((round_iter++ & 31) == 0) {
       SyncThreadCoverage(tc);
+    }
+    if (shm_buf && shm_cap >= Sample::max_size && !mutated_sample.IsExternalBuffer()) {
+      mutated_sample.AttachExternalBuffer((char *)shm_buf, shm_cap);
     }
     mutated_sample.AssignBytes(*entry->sample);
     if (!tc->mutator->Mutate(&mutated_sample, tc->prng, tc->all_samples_local)) break;

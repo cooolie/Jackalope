@@ -181,6 +181,11 @@ protected:
                                const std::list<AddressRange>& executable_ranges,
                                std::unordered_map<uint32_t, std::vector<size_t>>* target_to_ext_slots,
                                std::vector<std::pair<size_t, size_t>>* ext_delay_ranges = NULL);
+  bool IndexSingleExternalModuleIAT(void *ext_mod_base,
+                                    size_t min_address, size_t max_address,
+                                    const std::list<AddressRange>& executable_ranges,
+                                    std::unordered_map<uint32_t, std::vector<size_t>>* target_to_ext_slots,
+                                    std::vector<std::pair<size_t, size_t>>* ext_delay_ranges = NULL);
 
   HANDLE GetChildProcessHandle() { return child_handle; }
 
