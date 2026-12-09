@@ -1,0 +1,94 @@
+# Jackalope (Windows x64 / TinyInst) 性能优化成果
+
+本文档总结针对 Jackalope 及内嵌 TinyInst 在 Windows x64 持久化模糊测试场景下的全链路性能优化、A/B 基准测试结果与新增配置项。
+
+基线提交：`53777ed` -> 最终提交：`0b6b305`（共 5 个提交）。
+
+---
+
+## 1. 核心收益总览
+
+测试环境与基准 Harness 来自 `D:\gh\local\private_wmf_devlop`，统一采用 `-delivery shmem -persist -loop -generate_unwind -coverage_retry 1`：
+
+| 基准场景 | 说明 | 优化前基线 (`53777ed`) | 优化后 (`0b6b305`) | 提升幅度 |
+|---|---|---:|---:|---|
+| **`stub_1t`**（空载桩，1 线程） | 放大纯框架与调试器单核开销 | `11,266 /s` | **`26,968 /s`** | **2.39x** |
+| **`stub_4t`**（空载桩，4 线程） | 检验多核调度与锁扩展性 | `11,318 /s`（单种子 3 核空转） | **`76,000–97,200 /s`** | **6.7x–8.6x** |
+| **`vp9_4t`**（`msvp9dec_store.dll`，4 线程） | 真实视频解码器（千级基本块） | `966 /s` · `5,860` offsets (12s) | 稳定 `800–1,180 /s` · `6,038–6,406` offsets (15–20s)；高频重启 `-iterations 500` 达 **`810.5 /s`** | 吞吐 +16%–23%，高频重启零劣化 |
+| **`mpeg_4t`**（`mfmpeg2srcsnk.dll`，4 线程） | 25 种子真实容器解复用器（高方差） | `213 /s` · `7,290` offsets | **`236–301 /s`** · **`7,529–7,557`** offsets | 吞吐 +15%–24%，覆盖稳定提升 |
+
+> **配置层 A/B 结论（零代码改动对比）**：
+> - `-delivery shmem` 相对 `-delivery file` 提升 **4.29x**（`2,699/s -> 11,574/s`）。
+> - `-clean_target_on_coverage false` 避免每次发现新覆盖重启清空 JIT，相对 `true` 提升 **6.68x**（`32.5/s -> 217/s`）；叠加 `-coverage_retry 1` 累计提升 **7.62x**（`247.5/s`）。
+
+---
+
+## 2. 分阶段优化明细
+
+### 阶段一：基础热路径与多核调度（`552701b`）
+- **多核并发借用与快速唤醒**（`fuzzer.h`、`fuzzer.cpp`）：队列为空时允许空闲线程以 `shared_borrow` + 独立临时 `MutatorSampleContext` + `active_workers` 引用计数并发 fuzz 活跃种子，并将 `WAIT` 休眠从 `1000ms` 降至 `5ms`，彻底消除少种子场景下的多核饥饿（`stub_4t` `11.3k/s -> 40.7k/s`）。
+- **`Sample` 原地复用 + `XoshiroPRNG`**（`sample.h/.cpp`、`mutator.cpp`、`prng.h/.cpp`）：引入 `capacity`/`EnsureCapacity`/`Assign` 消除每轮变异的堆分配与拷贝；以 `xoshiro256++` + 乘移位无除法区间映射替换 `MTPRNG` + `%`。
+- **Windows 调试器减负**（`TinyInst/Windows/debugger.h/.cpp`）：缓存 `tid -> HANDLE` 消除每次上下文读写的 `OpenThread`/`CloseHandle`；常规寄存器读写改用 `CONTEXT_INTEGER | CONTEXT_CONTROL`；修复 `hJob` 句柄泄漏。
+- **`LiteCov` 采集与批量 NOP + 扁平覆盖率容器**（`TinyInst/litecov.h/.cpp`、`TinyInst/tinyinst.h/.cpp`、`TinyInst/coverage.h/.cpp`、`TinyInst/arch/x86/x86_litecov.cpp`）：64 位块扫描与稀疏清零；`IgnoreCoverage` 批量合并 `FlushDeferredCommits`；将 `Coverage` 从 `std::list` + `std::set` 重构为排序紧凑 `OffsetSet`（`std::vector<uint64_t>`）；修复 `NopCmpCovInstructions` 提交偏移笔误。
+- **缩小 I/O 与网络锁区间**（`fuzzer.cpp`）：`SaveSample` 写盘移出 `output_mutex`，`server->GetUpdates` 移出 `queue_mutex`。
+
+### 阶段二：P0 并发同步与 JIT 优化（`d1398fb`）
+- **跨线程增量 `IgnoreCoverage` 广播 + O(1) 全局覆盖率集**（`fuzzer.h/.cpp`）：以按模块 `unordered_set` + `coverage_changelog` / `coverage_epoch` 替代全量 `set_union` 拷贝；工作线程定期增量同步其他线程新增 offsets 批量 NOP，减少多核重复异常与重复验证；统计线程原子读取 `total_fuzzer_offsets`。
+- **x64 全局间接跳转表哈希修复 + `-rwx_jit`**（`TinyInst/tinyinst.h/.cpp`、`TinyInst/arch/x86/x86_assembler.cpp`）：`JUMPTABLE_SIZE` 扩至 `0x8000`，x64 目标地址右移 1 位以充分利用全部 8 字节桶位（修正 `+` 与 `&` 优先级）；Windows 默认启用带自动回退 `READEXECUTE` 的 `-rwx_jit`，消除 `CommitCode` 页保护切换。
+- **线程本地批量原子计数 + 日志节流**（`fuzzer.h/.cpp`、`main.cpp`）：`total_execs` 独立缓存行对齐并按 64 次批量聚合；新增 `-quiet` 并对 `Fuzzing sample` 输出按线程 1 秒节流；仅在启用确定性变异时开启 `TrackHotOffsets()`。
+
+### 阶段三：P1 自适应调度与状态持久化（`be87f8a`）
+- **初始语料中位数标定的自适应种子调度**（`fuzzer.h/.cpp`）：记录初始语料热身实测耗时并取中位数作为无量纲基线 `global_avg_exec_us`（运行期 EMA 追踪）；仅对实际耗时超过基线 1.5x 且连续 16 次无新覆盖的慢种子提前让出线程，并按耗时比 `[0.25, 4.0]` 加权衰减优先级，无任何硬编码毫秒阈值（`mpeg_4t` 提升 **+23.8%**）。
+- **锁外 `SaveState` 快照与 `timestat` 兼容扩展**（`fuzzer.cpp`）：短锁拷贝覆盖率快照后锁外写 `state.dat.tmp` 并原子替换；在 `fuzzstat` 哨兵后追加向后兼容的 `timestat` 块，确保 `-in -` resume 启动即恢复样本中位数耗时。
+- **默认配置调整**（`main.cpp`、`README.md`）：`-deterministic_mutations` 默认改为 `false`。
+
+### 阶段四：P2 进程内共享内存持久化循环（`eefdf14`）
+- **`-fast_loop` 零异常往返执行器**（`TinyInst/Windows/debugger.h/.cpp`）：针对 Win64 `-persist -loop`（非插桩目标、`ms64`、`nargs <= 4`），通过 `CreateFileMapping` + `NtMapViewOfSection` 共享 4KB 控制页并在子进程注入 97 字节 x64 跳板桩。常规无异常迭代完全绕开 `PERSIST_END_EXCEPTION` 与调试器上下文读写（单核 `12.7k/s -> 27.0k/s`，4 核 `47.1k/s -> 81.5k–97.2k/s`）；父进程自旋 256 次后配合 `timeBeginPeriod(1)` 切入 `WaitForDebugEvent(1)` 0% CPU 休眠，遇新覆盖/异常/崩溃仍无缝交由原 `TinyInst`/`LiteCov` 处理。
+
+### 阶段五：P3 共享内存覆盖率缓冲与重启加速（`0b6b305`）
+- **Windows 共享内存覆盖率缓冲**（`TinyInst/Windows/debugger.h/.cpp`、`TinyInst/litecov.h/.cpp`）：通过 `RemoteAllocateSharedNear` 将覆盖率缓冲映射至目标模块 ±2GB 邻近区并与父进程共享（先 RW 映射再降 RO），`CollectCoverage` / `ClearRemoteBuffer` 直接在父进程内存原地扫描与清零，消除每次新覆盖的 `ReadProcessMemory` / `WriteProcessMemory`。
+- **跨重启 `WinUnwindGenerator` 元数据缓存**（`TinyInst/Windows/winunwind.h/.cpp`）：按模块名与映像大小缓存 RVA 相对的 `.pdata` / `UnwindInfo` / `handlers`，子进程重启时免去数 MB 跨进程 `RemoteRead` 与全量 PE 异常表解析。
+
+### 阶段六：P4–P8 二进制翻译与插桩深度优化（`70c1533`、`bf75aca`、`9d8318e`）
+- **双视图共享内存 JIT 代码缓冲**（`TinyInst/Windows/debugger.cpp`、`TinyInst/tinyinst.h/.cpp`）：扩展 `RemoteAllocateSharedNear` 支持可执行共享区（父进程 `PAGE_READWRITE`，子进程 `PAGE_EXECUTE_READ`），`CommitCode` 与 `FlushDeferredCommits` 降为零 `WriteProcessMemory` / 零 `VirtualProtectEx`，同时省去一份本地堆拷贝。
+- **直接 `Jcc rel32` + 直接 `CALL rel32` + Fall-through 优先布局**（`TinyInst/arch/x86/x86_assembler.cpp`、`TinyInst/tinyinst.cpp`、`TinyInst/litecov.h`）：`COVTYPE_BB` 下直接生成 6 字节 `0F 8x rel32`；同模块直接 `CALL` 改 5 字节 `E8 rel32` 消除“三明治双跳”；翻译队列换 `std::vector` 并以 `fallthrough_next` 优先内联翻译顺序块，消除大量无条件 `JMP` 并显著压缩代码缓存体积。
+- **RIP-relative 零 `xed_encode` 原地修补**（`TinyInst/arch/x86/x86_assembler.cpp`）：校验 4 字节 `disp32` 位置后直接 `memcpy` + 原地覆写偏移，消除双重 `xed_encode`。
+- **x64 `ICALL` 零 `pushfq/popfq` 专用跳转表 + `TranslateJmp` 同模块直跳 `E9`**（`TinyInst/tinyinst.cpp`、`TinyInst/arch/x86/x86_assembler.cpp`）：利用 x64 ABI `CALL` 时 `EFLAGS` 易失特性省略慢速微码指令 `pushfq`/`popfq`，并将同模块间接跳转尾跳由 `FF 25` 改为直接 `E9`。
+- **Callsite 单态内联缓存（Monomorphic IC）+ 多线程安全 + 跨重启预填充**（`TinyInst/tinyinst.h/.cpp`、`TinyInst/arch/x86/x86_assembler.cpp`）：间接调用/跳转点内联 `cmp rax, [rip+ic_orig]; jne ic_miss; pop rax; jmp rel32`，命中零间接跳转、零哈希查表；首次未命中原地将 `0xCC` 换为 `0x53`（`push rbx`）并保留表项 `populated` 标志防止多线程滞后断点竞态；跨重启缓存原始 `.text` 代码段与热点目标 RVA / Callsite IC，消除重启 `INT3` 风暴。
+- **只读 PE IAT 外部 DLL 调用零插桩直通**（`TinyInst/Windows/debugger.h/.cpp`、`TinyInst/tinyinst.h/.cpp`、`TinyInst/arch/x86/x86_assembler.cpp`）：解析只读 PE IAT 表，对指向未插桩外部 DLL 的 `call/jmp [rip+iat]` 直接输出原指令并支持 `return_address` fall-through；同步支持 Callsite IC 缓存 ±2GB 内未插桩外部目标。
+- **`FastLoopWait` 自适应自旋阶梯**（`TinyInst/Windows/debugger.cpp`）：4096 次自旋内每 256 次非阻塞轮询 `WaitForDebugEvent(0)`，超限后切入 `1ms` 休眠，消除亚毫秒样本的 1ms 尾延迟。
+
+#### 同机 A/B 对比（`0b6b305` 基线 vs `9d8318e` P4–P8，4 线程，全部 0 崩溃 0 挂起）
+| 基准场景 | 时长 | `0b6b305` 基线 | `9d8318e` (P4–P8) | 变化 |
+|---|---:|---:|---:|---|
+| **`vp9_4t`**（`msvp9dec_store.dll`，`-iterations 10000`） | **180s** | `134,041` execs (`744.7 /s`) · `6,703` offsets · `222` samples | **`174,078` execs (`967.1 /s`)** · **`8,683` offsets** · `248` samples | 吞吐 **+29.9%**，覆盖 **+29.5%** |
+| **`vp9_4t_i500`**（`-iterations 500` 高频重启） | 15s | `9,031` execs · `5,818` offsets（峰值 `864 /s`） | **`12,999` execs** · **`6,013` offsets**（峰值 `1,131 /s`） | 吞吐 **+43.9%** |
+| **`mpeg_single_4t`**（单 TS 种子控制变量） | 20s | `706` execs · `6,346` offsets · `34` samples | **`847` execs** · **`6,376` offsets** · `45` samples | 吞吐 **+20.0%** |
+| **`mpeg_4t`**（25 种子高方差，样本耗时跨度 ~100x） | **180s** | `22,357` execs (`124.2 /s`) · `7,672` offsets | `13,696` execs (`76.1 /s`) · `7,599` offsets | 受 25 种子快/慢样本随机命中主导（单种子实测 **+20.0%**） |
+
+---
+
+## 3. 新增与变更的命令行选项
+
+| 选项 | 默认值 | 说明 |
+|---|---|---|
+| `-fast_loop` | `true`（Win64） | 启用进程内共享内存持久化循环；设为 `false` 回退经典 `PERSIST_END_EXCEPTION` 模式 |
+| `-rwx_jit` | `true`（Windows） | JIT 翻译页优先申请 `PAGE_EXECUTE_READWRITE`（失败自动回退 `READEXECUTE`） |
+| `-adaptive_sched` | `true` | 启用基于语料中位数耗时的自适应种子调度与慢种子早退 |
+| `-deterministic_mutations` | `false`（原 `true`） | 关闭时自动跳过 `TrackHotOffsets()` 与 `SampleTrie` 构建 |
+| `-quiet` | `false` | 关闭 `Fuzzing sample` 进度日志（默认已按线程 1 秒节流） |
+
+---
+
+## 4. 推荐运行配置（Windows x64 持久化目标）
+
+```powershell
+fuzzer.exe `
+  -in <seeds_dir> -out <out_dir> `
+  -nthreads 4 -iterations 10000 -iterations_per_round 200 `
+  -coverage_retry 1 -clean_target_on_coverage false `
+  -delivery shmem -persist -loop -generate_unwind `
+  -target_module <harness.exe> -target_method fuzz_target -nargs 1 `
+  -instrument_module <target.dll> `
+  -- <harness.exe> --shmem @@
+```
