@@ -45,6 +45,10 @@ unsigned char LEAESP[] = {0x8D, 0xA4, 0x24, 0x00, 0x00, 0x00, 0x00};
 // push rbx
 unsigned char PUSH_FAB[] = {0x9c, 0x50, 0x53};
 
+// push rax
+// push rbx
+unsigned char PUSH_AB[] = {0x50, 0x53};
+
 // push flags
 // push rax
 unsigned char PUSH_FA[] = {0x9c, 0x50};
@@ -62,6 +66,10 @@ unsigned char PUSH_B[] = {0x53};
 // pop rax
 // pop flags
 unsigned char POP_BAF[] = {0x5B, 0x58, 0x9d};
+
+// pop rbx
+// pop rax
+unsigned char POP_BA[] = {0x5B, 0x58};
 
 // pop rax
 // pop flags
@@ -236,9 +244,11 @@ void X86Assembler::WriteStack(ModuleInfo *module, int32_t offset) {
 void X86Assembler::TranslateJmp(ModuleInfo *module,
                                 ModuleInfo *target_module,
                                 size_t original_target,
+                                size_t actual_target,
                                 IndirectBreakpoinInfo& breakpoint_info,
                                 bool global_indirect,
-                                size_t previous_offset) {
+                                size_t previous_offset,
+                                bool preserve_flags) {
 
   // cmp RAX, [original_target]
   if (tinyinst_.child_ptr_size == 8) {
@@ -261,7 +271,11 @@ void X86Assembler::TranslateJmp(ModuleInfo *module,
   // pop RAX
   // pop flags
   if (global_indirect) {
-    tinyinst_.WriteCode(module, POP_BAF, sizeof(POP_BAF));
+    if (preserve_flags) {
+      tinyinst_.WriteCode(module, POP_BAF, sizeof(POP_BAF));
+    } else {
+      tinyinst_.WriteCode(module, POP_BA, sizeof(POP_BA));
+    }
   } else {
     tinyinst_.WriteCode(module, POP_AF, sizeof(POP_AF));
   }
@@ -274,20 +288,35 @@ void X86Assembler::TranslateJmp(ModuleInfo *module,
   tinyinst_.InstrumentEdge(module, target_module, breakpoint_info.source_bb,
                            original_target);
 
-  // jmp [actual_target]
-  tinyinst_.WriteCode(module, JMP_MEM, sizeof(JMP_MEM));
-
-  if (tinyinst_.child_ptr_size == 8) {
-    FixDisp4(module, (int32_t)tinyinst_.child_ptr_size);
-    *(int32_t *)(module->instrumented_code_local + cmp_offset - 4) =
-    (int32_t)((int64_t)module->instrumented_code_allocated -
-              (int64_t)cmp_offset);
+  if (target_module == module) {
+    // Direct relative jump for intra-module targets (avoids 2nd indirect branch)
+    tinyinst_.WriteCode(module, JMP, sizeof(JMP));
+    FixDisp4(module, (int32_t)((int64_t)actual_target -
+                               (int64_t)tinyinst_.GetCurrentInstrumentedAddress(module)));
+    if (tinyinst_.child_ptr_size == 8) {
+      *(int32_t *)(module->instrumented_code_local + cmp_offset - 4) =
+          (int32_t)((int64_t)module->instrumented_code_allocated -
+                    (int64_t)cmp_offset);
+    } else {
+      *(int32_t *)(module->instrumented_code_local + cmp_offset - 4) =
+          (int32_t)tinyinst_.GetCurrentInstrumentedAddress(module);
+    }
   } else {
-    FixDisp4(module,
-             (int32_t)(tinyinst_.GetCurrentInstrumentedAddress(module) +
-             tinyinst_.child_ptr_size));
-    *(int32_t *)(module->instrumented_code_local + cmp_offset - 4) =
-        (int32_t)tinyinst_.GetCurrentInstrumentedAddress(module);
+    // jmp [actual_target]
+    tinyinst_.WriteCode(module, JMP_MEM, sizeof(JMP_MEM));
+
+    if (tinyinst_.child_ptr_size == 8) {
+      FixDisp4(module, (int32_t)tinyinst_.child_ptr_size);
+      *(int32_t *)(module->instrumented_code_local + cmp_offset - 4) =
+      (int32_t)((int64_t)module->instrumented_code_allocated -
+                (int64_t)cmp_offset);
+    } else {
+      FixDisp4(module,
+               (int32_t)(tinyinst_.GetCurrentInstrumentedAddress(module) +
+               tinyinst_.child_ptr_size));
+      *(int32_t *)(module->instrumented_code_local + cmp_offset - 4) =
+          (int32_t)tinyinst_.GetCurrentInstrumentedAddress(module);
+    }
   }
 }
 
@@ -447,19 +476,29 @@ void X86Assembler::MovIndirectTarget(ModuleInfo *module,
 void X86Assembler::InstrumentGlobalIndirect(ModuleInfo *module,
                                             Instruction &inst,
                                             size_t instruction_address) {
-  if (xed_decoded_inst_get_category(&inst.xedd) != XED_CATEGORY_RET) {
+  xed_category_enum_t cat = xed_decoded_inst_get_category(&inst.xedd);
+  bool use_icall_fast = (tinyinst_.child_ptr_size == 8 &&
+                         cat == XED_CATEGORY_CALL &&
+                         module->jumptable_icall_address_offset != 0);
+  if (cat != XED_CATEGORY_RET) {
     if (tinyinst_.sp_offset) {
       OffsetStack(module, -tinyinst_.sp_offset);
     }
 
-    // push eflags
-    // push RAX
-    // push RBX
-    tinyinst_.WriteCode(module, PUSH_FAB, sizeof(PUSH_FAB));
+    int32_t stack_offset;
+    if (use_icall_fast) {
+      // Windows/SysV x64 ABI: EFLAGS is caller-saved across CALL
+      tinyinst_.WriteCode(module, PUSH_AB, sizeof(PUSH_AB));
+      stack_offset = tinyinst_.sp_offset + 2 * tinyinst_.child_ptr_size;
+    } else {
+      // push eflags
+      // push RAX
+      // push RBX
+      tinyinst_.WriteCode(module, PUSH_FAB, sizeof(PUSH_FAB));
+      stack_offset = tinyinst_.sp_offset + 3 * tinyinst_.child_ptr_size;
+    }
 
-    int32_t stack_offset = tinyinst_.sp_offset + 3 * tinyinst_.child_ptr_size;
-
-    if (xed_decoded_inst_get_category(&inst.xedd) == XED_CATEGORY_CALL) {
+    if (cat == XED_CATEGORY_CALL) {
       stack_offset += tinyinst_.child_ptr_size;
     }
 
@@ -484,8 +523,10 @@ void X86Assembler::InstrumentGlobalIndirect(ModuleInfo *module,
 
   // add rbx, [jumptable_address]
   if (tinyinst_.child_ptr_size == 8) {
+    size_t jt_addr_off = use_icall_fast ? module->jumptable_icall_address_offset
+                                        : module->jumptable_address_offset;
     tinyinst_.WriteCode(module, ADD_RBXRIPRELATIVE, sizeof(ADD_RBXRIPRELATIVE));
-    FixDisp4(module, (int32_t)((int64_t)module->jumptable_address_offset -
+    FixDisp4(module, (int32_t)((int64_t)jt_addr_off -
                                (int64_t)module->instrumented_code_allocated));
   } else {
     tinyinst_.WriteCode(module, ADD_EBXRIPRELATIVE, sizeof(ADD_EBXRIPRELATIVE));
@@ -629,6 +670,32 @@ void X86Assembler::FixInstructionAndOutput(
     return;
   }
 
+  // Fast path: patch disp32 in-place without invoking xed_encode
+  if (!convert_call_to_jmp) {
+    uint32_t memops = xed_decoded_inst_number_of_memory_operands(&inst.xedd);
+    uint32_t imm_bytes = xed_decoded_inst_get_immediate_width(&inst.xedd);
+    if (original_instruction_size >= imm_bytes + 4) {
+      for (uint32_t i = 0; i < memops; i++) {
+        xed_reg_enum_t base = xed_decoded_inst_get_base_reg(&inst.xedd, i);
+        if ((base == XED_REG_RIP || base == XED_REG_EIP || base == XED_REG_IP) &&
+            xed_decoded_inst_get_memory_displacement_width(&inst.xedd, i) == 4) {
+          int32_t orig_disp = (int32_t)xed_decoded_inst_get_memory_displacement(&inst.xedd, i);
+          size_t disp_off = original_instruction_size - imm_bytes - 4;
+          int32_t check_disp;
+          memcpy(&check_disp, input + disp_off, 4);
+          if (check_disp == orig_disp) {
+            tinyinst_.WriteCode(module, (void *)input, original_instruction_size);
+            *(int32_t *)(module->instrumented_code_local +
+                         module->instrumented_code_allocated - imm_bytes - 4) =
+                (int32_t)fixed_disp;
+            return;
+          }
+          break;
+        }
+      }
+    }
+  }
+
   xed_encoder_request_set_memory_displacement(&inst.xedd, fixed_disp, 4);
   xed_error = xed_encode(&inst.xedd, tmp, sizeof(tmp), &olen);
   if (xed_error != XED_ERROR_NONE) {
@@ -636,6 +703,10 @@ void X86Assembler::FixInstructionAndOutput(
   }
 
   size_t out_instruction_size = olen;
+  if (out_instruction_size == original_instruction_size) {
+    tinyinst_.WriteCode(module, tmp, olen);
+    return;
+  }
   if ((module->instrumented_code_allocated + out_instruction_size) >
       module->instrumented_code_size) {
     FATAL("Insufficient memory allocated for instrumented code");
@@ -735,11 +806,33 @@ void X86Assembler::FixOffset(ModuleInfo *module,
     jmp_relative_offset;
 }
 
+static unsigned char GetJcc32Opcode(xed_iclass_enum_t iclass) {
+  switch (iclass) {
+    case XED_ICLASS_JO:   return 0x80;
+    case XED_ICLASS_JNO:  return 0x81;
+    case XED_ICLASS_JB:   return 0x82;
+    case XED_ICLASS_JNB:  return 0x83;
+    case XED_ICLASS_JZ:   return 0x84;
+    case XED_ICLASS_JNZ:  return 0x85;
+    case XED_ICLASS_JBE:  return 0x86;
+    case XED_ICLASS_JNBE: return 0x87;
+    case XED_ICLASS_JS:   return 0x88;
+    case XED_ICLASS_JNS:  return 0x89;
+    case XED_ICLASS_JP:   return 0x8A;
+    case XED_ICLASS_JNP:  return 0x8B;
+    case XED_ICLASS_JL:   return 0x8C;
+    case XED_ICLASS_JNL:  return 0x8D;
+    case XED_ICLASS_JLE:  return 0x8E;
+    case XED_ICLASS_JNLE: return 0x8F;
+    default:              return 0;
+  }
+}
+
 void X86Assembler::HandleBasicBlockEnd(
     const char *address,
     ModuleInfo *module,
-    std::set<char *> *queue,
-    std::list<std::pair<uint32_t, uint32_t>> *offset_fixes,
+    std::vector<char *> *queue,
+    std::vector<std::pair<uint32_t, uint32_t>> *offset_fixes,
     Instruction &inst,
     const char *code_ptr,
     size_t offset,
@@ -792,6 +885,36 @@ void X86Assembler::HandleBasicBlockEnd(
 
     const char *target_address1 = address + offset;
     const char *target_address2 = address + offset + disp;
+
+    // Fast path for BB coverage (no edge instrumentation):
+    // emit direct `jcc rel32(target_address2)` + fallthrough to `target_address1`
+    unsigned char jcc_op = GetJcc32Opcode(xed_decoded_inst_get_iclass(&inst.xedd));
+    if (!tinyinst_.HasEdgeInstrumentation() && jcc_op != 0 &&
+        tinyinst_.GetModule((size_t)target_address2) == module) {
+      unsigned char jcc32[6] = {0x0F, jcc_op, 0x00, 0x00, 0x00, 0x00};
+      tinyinst_.WriteCode(module, jcc32, sizeof(jcc32));
+      tinyinst_.FixOffsetOrEnqueue(
+          module,
+          (uint32_t)((size_t)target_address2 - (size_t)(module->min_address)),
+          (uint32_t)(module->instrumented_code_allocated - 4),
+          queue,
+          offset_fixes);
+
+      uint32_t target1_off = (uint32_t)((size_t)target_address1 - (size_t)(module->min_address));
+      if (module->basic_blocks.find(target1_off) == module->basic_blocks.end() &&
+          tinyinst_.GetRegion(module, (size_t)target_address1)) {
+        tinyinst_.fallthrough_next = (char *)target_address1;
+      } else {
+        tinyinst_.WriteCode(module, JMP, sizeof(JMP));
+        tinyinst_.FixOffsetOrEnqueue(
+            module,
+            target1_off,
+            (uint32_t)(module->instrumented_code_allocated - 4),
+            queue,
+            offset_fixes);
+      }
+      return;
+    }
 
     // preliminary encode jump instruction
     // displacement might be changed later as we don't know
@@ -945,17 +1068,38 @@ void X86Assembler::HandleBasicBlockEnd(
 
       // fix the displacement and emit the call
       if (!tinyinst_.patch_return_addresses) {
-        unsigned char encoded[15];
-        unsigned int olen;
-        xed_encoder_request_init_from_decode(&inst.xedd);
-        xed_encoder_request_set_branch_displacement(&inst.xedd,
-                                                    sizeof(JMP),
-                                                    disp_width);
-        xed_error = xed_encode(&inst.xedd, encoded, sizeof(encoded), &olen);
-        if (xed_error != XED_ERROR_NONE) {
-          FATAL("Error encoding instruction");
+        if (tinyinst_.GetModule((size_t)call_address) == module) {
+          // Direct intra-module call + fallthrough return block
+          tinyinst_.WriteCode(module, CALL, sizeof(CALL));
+          tinyinst_.FixOffsetOrEnqueue(
+              module,
+              (uint32_t)((size_t)call_address - (size_t)(module->min_address)),
+              (uint32_t)(module->instrumented_code_allocated - 4),
+              queue,
+              offset_fixes);
+
+          size_t translated_return_address = tinyinst_.GetCurrentInstrumentedAddress(module);
+          tinyinst_.OnReturnAddress(module, (size_t)return_address, translated_return_address);
+
+          uint32_t ret_off = (uint32_t)((size_t)return_address - (size_t)(module->min_address));
+          if (module->basic_blocks.find(ret_off) == module->basic_blocks.end() &&
+              tinyinst_.GetRegion(module, (size_t)return_address)) {
+            tinyinst_.fallthrough_next = (char *)return_address;
+          } else {
+            tinyinst_.WriteCode(module, JMP, sizeof(JMP));
+            tinyinst_.FixOffsetOrEnqueue(
+                module,
+                ret_off,
+                (uint32_t)(module->instrumented_code_allocated - 4),
+                queue,
+                offset_fixes);
+          }
+          return;
         }
-        tinyinst_.WriteCode(module, encoded, olen);
+
+        // Cross-module call trampoline: call +5; jmp return_address; OutsideJump(call_address)
+        tinyinst_.WriteCode(module, CALL, sizeof(CALL));
+        FixDisp4(module, sizeof(JMP));
 
         size_t translated_return_address = tinyinst_.GetCurrentInstrumentedAddress(module);
         tinyinst_.OnReturnAddress(module, (size_t)return_address, translated_return_address);
@@ -969,19 +1113,8 @@ void X86Assembler::HandleBasicBlockEnd(
             (uint32_t)(module->instrumented_code_allocated - 4), queue,
             offset_fixes);
 
-        if (tinyinst_.GetModule((size_t)call_address) != module) {
-          tinyinst_.OutsideJump(module, (size_t)call_address);
-          return;
-        }
-
-        // jmp call_address
-        tinyinst_.WriteCode(module, JMP, sizeof(JMP));
-
-        tinyinst_.FixOffsetOrEnqueue(
-            module,
-            (uint32_t)((size_t)call_address - (size_t)(module->min_address)),
-            (uint32_t)(module->instrumented_code_allocated - 4), queue,
-            offset_fixes);
+        tinyinst_.OutsideJump(module, (size_t)call_address);
+        return;
 
       } else {
         PushReturnAddress(module, (uint64_t)return_address);

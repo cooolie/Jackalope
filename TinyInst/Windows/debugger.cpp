@@ -520,12 +520,14 @@ void *Debugger::RemoteAllocateSharedNear(uint64_t region_min,
   if (!pNtMapViewOfSection || !pNtUnmapViewOfSection) return NULL;
 
   size_t alloc_size = (size + 0xFFF) & ~(size_t)0xFFF;
+  bool is_exec = (protection == READEXECUTE || protection == READWRITEEXECUTE);
+  DWORD sec_prot = is_exec ? PAGE_EXECUTE_READWRITE : PAGE_READWRITE;
   HANDLE hMap = CreateFileMappingA(
-      INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE,
+      INVALID_HANDLE_VALUE, NULL, sec_prot,
       (DWORD)((uint64_t)alloc_size >> 32), (DWORD)(alloc_size & 0xFFFFFFFFULL), NULL);
   if (!hMap) return NULL;
 
-  void *local_view = MapViewOfFile(hMap, FILE_MAP_ALL_ACCESS, 0, 0, alloc_size);
+  void *local_view = MapViewOfFile(hMap, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, alloc_size);
   if (!local_view) {
     CloseHandle(hMap);
     return NULL;
@@ -533,6 +535,7 @@ void *Debugger::RemoteAllocateSharedNear(uint64_t region_min,
   memset(local_view, 0, alloc_size);
 
   DWORD prot = WindowsProtectionFlags(protection);
+  DWORD map_prot = is_exec ? prot : PAGE_READWRITE;
   auto try_map_range = [&](uint64_t min_addr, uint64_t max_addr, bool forward) -> void * {
     MEMORY_BASIC_INFORMATION mbi;
     if (forward) {
@@ -551,10 +554,10 @@ void *Debugger::RemoteAllocateSharedNear(uint64_t region_min,
           if (rsize >= alloc_size && addr >= min_addr && addr <= max_addr) {
             PVOID base = (PVOID)addr;
             SIZE_T vsize = alloc_size;
-            if (pNtMapViewOfSection(hMap, child_handle, &base, 0, 0, NULL, &vsize, 2, 0, PAGE_READWRITE) >= 0 && base) {
+            if (pNtMapViewOfSection(hMap, child_handle, &base, 0, 0, NULL, &vsize, 2, 0, map_prot) >= 0 && base) {
               if ((uint64_t)base >= min_addr && (uint64_t)base <= max_addr) {
                 DWORD old_prot;
-                if (prot == PAGE_READWRITE || VirtualProtectEx(child_handle, base, alloc_size, prot, &old_prot)) {
+                if (map_prot == prot || VirtualProtectEx(child_handle, base, alloc_size, prot, &old_prot)) {
                   return base;
                 }
               }
@@ -577,10 +580,10 @@ void *Debugger::RemoteAllocateSharedNear(uint64_t region_min,
             if (addr >= (size_t)mbi.BaseAddress && addr >= min_addr && addr <= max_addr) {
               PVOID base = (PVOID)addr;
               SIZE_T vsize = alloc_size;
-              if (pNtMapViewOfSection(hMap, child_handle, &base, 0, 0, NULL, &vsize, 2, 0, PAGE_READWRITE) >= 0 && base) {
+              if (pNtMapViewOfSection(hMap, child_handle, &base, 0, 0, NULL, &vsize, 2, 0, map_prot) >= 0 && base) {
                 if ((uint64_t)base >= min_addr && (uint64_t)base <= max_addr) {
                   DWORD old_prot;
-                  if (prot == PAGE_READWRITE || VirtualProtectEx(child_handle, base, alloc_size, prot, &old_prot)) {
+                  if (map_prot == prot || VirtualProtectEx(child_handle, base, alloc_size, prot, &old_prot)) {
                     return base;
                   }
                 }
@@ -1593,7 +1596,9 @@ DebuggerStatus Debugger::FastLoopWait(uint32_t timeout) {
 
     _mm_pause();
     spins++;
-    if (spins < 256) continue;
+    if (spins < 4096) {
+      if ((spins & 255) != 0) continue;
+    }
 
     if (start_time == 0) start_time = GetCurTime();
     uint64_t elapsed = GetCurTime() - start_time;
@@ -1601,7 +1606,7 @@ DebuggerStatus Debugger::FastLoopWait(uint32_t timeout) {
       return DEBUGGER_HANGED;
     }
 
-    DWORD wait_ms = (spins == 256) ? 0 : 1;
+    DWORD wait_ms = (spins < 4096) ? 0 : 1;
     if (WaitForDebugEvent(DebugEv, wait_ms)) {
       have_thread_context = false;
       have_full_context = false;

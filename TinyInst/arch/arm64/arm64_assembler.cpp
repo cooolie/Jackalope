@@ -382,9 +382,11 @@ void Arm64Assembler::InstrumentLocalIndirect(ModuleInfo *module,
 
 void Arm64Assembler::TranslateJmp(ModuleInfo *module, ModuleInfo *target_module,
                                   size_t original_target,
+                                  size_t actual_target,
                                   IndirectBreakpoinInfo& breakpoint_info,
                                   bool global_indirect,
-                                  size_t previous_offset) {
+                                  size_t previous_offset,
+                                  bool preserve_flags) {
   uint64_t addr = (uint64_t)module->instrumented_code_local +
                   module->instrumented_code_allocated;
   size_t translate_jmp_off = module->instrumented_code_allocated;
@@ -918,8 +920,8 @@ void Arm64Assembler::InstrumentCall(
 }
 
 void Arm64Assembler::HandleBasicBlockEnd(
-    const char *address, ModuleInfo *module, std::set<char *> *queue,
-    std::list<std::pair<uint32_t, uint32_t>> *offset_fixes, Instruction &inst,
+    const char *address, ModuleInfo *module, std::vector<char *> *queue,
+    std::vector<std::pair<uint32_t, uint32_t>> *offset_fixes, Instruction &inst,
     const char *code_ptr, size_t offset, size_t last_offset) {
   
   if (IsReturnInstruction(inst.instr.opcode)) {

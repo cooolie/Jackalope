@@ -103,6 +103,7 @@ protected:
                               ModuleInfo *next_module,
                               size_t previous_address,
                               size_t next_address) override;
+  virtual bool HasEdgeInstrumentation() override { return coverage_type == COVTYPE_EDGE; }
   virtual InstructionResult InstrumentInstruction(ModuleInfo *module,
                                                   Instruction &inst,
                                                   size_t bb_address,

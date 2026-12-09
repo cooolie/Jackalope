@@ -40,8 +40,8 @@ class X86Assembler : public Assembler {
                                bool convert_call_to_jmp = false) override;
   void HandleBasicBlockEnd(
       const char *address,
-      ModuleInfo *module, std::set<char *> *queue,
-      std::list<std::pair<uint32_t, uint32_t>> *offset_fixes,
+      ModuleInfo *module, std::vector<char *> *queue,
+      std::vector<std::pair<uint32_t, uint32_t>> *offset_fixes,
       Instruction &inst,
       const char *code_ptr,
       size_t offset,
@@ -61,9 +61,11 @@ class X86Assembler : public Assembler {
   void TranslateJmp(ModuleInfo *module,
                          ModuleInfo *target_module,
                          size_t original_target,
+                         size_t actual_target,
                          IndirectBreakpoinInfo& breakpoint_info,
                          bool global_indirect,
-                         size_t previous_offset) override;
+                         size_t previous_offset,
+                         bool preserve_flags = true) override;
   void InstrumentLocalIndirect(ModuleInfo *module,
                                Instruction &inst,
                                size_t instruction_address,

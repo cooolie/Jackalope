@@ -55,17 +55,22 @@ ModuleInfo::ModuleInfo() {
 void ModuleInfo::ClearInstrumentation() {
   instrumented = false;
 
-  for (auto iter = executable_ranges.begin(); iter != executable_ranges.end(); iter++) {
-    if (iter->data) free(iter->data);
+  if (!using_cached_code_ranges) {
+    for (auto iter = executable_ranges.begin(); iter != executable_ranges.end(); iter++) {
+      if (iter->data) free(iter->data);
+    }
   }
   executable_ranges.clear();
+  using_cached_code_ranges = false;
   code_size = 0;
 
-  if (instrumented_code_local) free(instrumented_code_local);
+  if (instrumented_code_local && !jit_shared) free(instrumented_code_local);
 
   instrumented_code_local = NULL;
   instrumented_code_remote = NULL;
   instrumented_code_remote_previous = NULL;
+  instrumented_code_shm_handle = NULL;
+  jit_shared = false;
 
   instrumented_code_size = 0;
   instrumented_code_allocated = 0;
@@ -74,10 +79,13 @@ void ModuleInfo::ClearInstrumentation() {
   address_map.clear();
 
   br_indirect_newtarget_global = 0;
+  br_indirect_newtarget_global_icall = 0;
   br_indirect_newtarget_list.clear();
 
   jumptable_offset = 0;
   jumptable_address_offset = 0;
+  jumptable_icall_offset = 0;
+  jumptable_icall_address_offset = 0;
 
   invalid_instructions.clear();
   outside_jumps.clear();
@@ -167,6 +175,26 @@ void TinyInst::InitGlobalJumptable(ModuleInfo *module) {
 
   assembler_->Breakpoint(module);
 
+#ifndef ARM64
+  if (child_ptr_size == 8) {
+    module->jumptable_icall_offset = module->instrumented_code_allocated;
+    module->br_indirect_newtarget_global_icall =
+      (size_t)module->instrumented_code_remote +
+      module->instrumented_code_allocated +
+      JUMPTABLE_SIZE * child_ptr_size +
+      child_ptr_size;
+
+    for (size_t i = 0; i < JUMPTABLE_SIZE; i++) {
+      WritePointer(module, module->br_indirect_newtarget_global_icall);
+    }
+
+    module->jumptable_icall_address_offset = module->instrumented_code_allocated;
+    WritePointer(module, (size_t)module->instrumented_code_remote + module->jumptable_icall_offset);
+
+    assembler_->Breakpoint(module);
+  }
+#endif
+
   size_t code_size_after = module->instrumented_code_allocated;
 
   CommitCode(module, code_size_before, (code_size_after - code_size_before));
@@ -182,6 +210,7 @@ size_t TinyInst::GetCurrentInstrumentedAddress(ModuleInfo *module) {
 void TinyInst::CommitCode(ModuleInfo *module, size_t start_offset, size_t size) {
   if (!module->instrumented_code_remote) return;
   if (size == 0) return;
+  if (module->jit_shared) return;
   if (defer_commit) {
     deferred_commits.push_back({start_offset, size});
     return;
@@ -193,7 +222,7 @@ void TinyInst::CommitCode(ModuleInfo *module, size_t start_offset, size_t size) 
 }
 
 void TinyInst::FlushDeferredCommits(ModuleInfo *module) {
-  if (!module->instrumented_code_remote || deferred_commits.empty()) {
+  if (!module->instrumented_code_remote || module->jit_shared || deferred_commits.empty()) {
     deferred_commits.clear();
     return;
   }
@@ -295,14 +324,12 @@ void TinyInst::FixOffsetOrEnqueue(
     ModuleInfo *module,
     uint32_t bb,
     uint32_t jmp_offset,
-    std::set<char *> *queue,
-    std::list<std::pair<uint32_t, uint32_t>> *offset_fixes) {
+    std::vector<char *> *queue,
+    std::vector<std::pair<uint32_t, uint32_t>> *offset_fixes) {
   auto iter = module->basic_blocks.find(bb);
   if (iter == module->basic_blocks.end()) {
     char *address = (char *)module->min_address + bb;
-    if (queue->find(address) == queue->end()) {
-      queue->insert(address);
-    }
+    queue->push_back(address);
     offset_fixes->push_back({bb, jmp_offset});
   } else {
     assembler_->FixOffset(module, jmp_offset, iter->second);
@@ -370,6 +397,7 @@ bool TinyInst::HandleIndirectJMPBreakpoint(void *address) {
 
   bool is_indirect_breakpoint = false;
   bool global_indirect;
+  bool preserve_flags = true;
 
   size_t list_head_offset;
 
@@ -377,6 +405,11 @@ bool TinyInst::HandleIndirectJMPBreakpoint(void *address) {
   if ((size_t)address == module->br_indirect_newtarget_global) {
     is_indirect_breakpoint = true;
     global_indirect = true;
+  } else if (module->br_indirect_newtarget_global_icall &&
+             (size_t)address == module->br_indirect_newtarget_global_icall) {
+    is_indirect_breakpoint = true;
+    global_indirect = true;
+    preserve_flags = false;
   } else {
     auto iter = module->br_indirect_newtarget_list.find((size_t)address);
     if (iter != module->br_indirect_newtarget_list.end()) {
@@ -398,7 +431,8 @@ bool TinyInst::HandleIndirectJMPBreakpoint(void *address) {
                        (original_address & ((JUMPTABLE_SIZE - 1) * child_ptr_size));
 #else
     size_t hash_addr = (child_ptr_size == 8) ? (original_address >> 1) : original_address;
-    list_head_offset = module->jumptable_offset +
+    size_t table_base = preserve_flags ? module->jumptable_offset : module->jumptable_icall_offset;
+    list_head_offset = table_base +
                        (hash_addr & ((JUMPTABLE_SIZE - 1) * child_ptr_size));
 #endif
   }
@@ -423,7 +457,17 @@ bool TinyInst::HandleIndirectJMPBreakpoint(void *address) {
                                           translated_address,
                                           list_head_offset,
                                           bp_info,
-                                          global_indirect);
+                                          global_indirect,
+                                          preserve_flags);
+
+  if (global_indirect && target_module == module) {
+    uint32_t target_rva = (uint32_t)(original_address - module->min_address);
+    if (preserve_flags) {
+      module->known_indirect_rvas.insert(target_rva);
+    } else {
+      module->known_icall_rvas.insert(target_rva);
+    }
+  }
 
   size_t continue_address = (size_t)module->instrumented_code_remote + entry_offset;
 
@@ -445,7 +489,8 @@ size_t TinyInst::AddTranslatedJump(ModuleInfo *module,
                                    size_t actual_target,
                                    size_t list_head_offset,
                                    IndirectBreakpoinInfo& breakpoint_info,
-                                   bool global_indirect) {
+                                   bool global_indirect,
+                                   bool preserve_flags) {
   size_t entry_offset = module->instrumented_code_allocated;
 
   size_t previous;
@@ -464,9 +509,11 @@ size_t TinyInst::AddTranslatedJump(ModuleInfo *module,
   assembler_->TranslateJmp(module,
                            target_module,
                            original_target,
+                           actual_target,
                            breakpoint_info,
                            global_indirect,
-                           previous_offset);
+                           previous_offset,
+                           preserve_flags);
 
   if (target_module && (module != target_module)) {
     CrossModuleLink link;
@@ -479,7 +526,13 @@ size_t TinyInst::AddTranslatedJump(ModuleInfo *module,
   }
 
   WritePointer(module, original_target);
+#ifdef ARM64
   WritePointer(module, actual_target);
+#else
+  if (target_module != module) {
+    WritePointer(module, actual_target);
+  }
+#endif
 
   // add to the head of the linked list
   if (child_ptr_size == 8) {
@@ -563,8 +616,8 @@ void TinyInst::InstrumentIndirect(ModuleInfo *module,
 
 void TinyInst::TranslateBasicBlock(char *address,
                                    ModuleInfo *module,
-                                   std::set<char *> *queue,
-                                   std::list<std::pair<uint32_t, uint32_t>> *offset_fixes) {
+                                   std::vector<char *> *queue,
+                                   std::vector<std::pair<uint32_t, uint32_t>> *offset_fixes) {
   uint32_t original_offset = (uint32_t)((size_t)address - (size_t)(module->min_address));
   uint32_t translated_offset = (uint32_t)module->instrumented_code_allocated;
 
@@ -676,17 +729,29 @@ void TinyInst::TranslateBasicBlock(char *address,
 // (e.g. jump, call targets) get added to the queue
 // and instrumented as well
 void TinyInst::TranslateBasicBlockRecursive(char *address, ModuleInfo *module) {
-  std::set<char *> queue;
-  std::list<std::pair<uint32_t, uint32_t>> offset_fixes;
+  std::vector<char *> queue;
+  std::vector<std::pair<uint32_t, uint32_t>> offset_fixes;
+  queue.reserve(64);
+  offset_fixes.reserve(128);
 
   size_t code_size_before = module->instrumented_code_allocated;
 
+  fallthrough_next = NULL;
   TranslateBasicBlock(address, module, &queue, &offset_fixes);
 
-  while (!queue.empty()) {
-    address = *queue.begin();
+  while (fallthrough_next || !queue.empty()) {
+    if (fallthrough_next) {
+      address = fallthrough_next;
+      fallthrough_next = NULL;
+    } else {
+      address = queue.back();
+      queue.pop_back();
+    }
+    uint32_t off = (uint32_t)((size_t)address - (size_t)module->min_address);
+    if (module->basic_blocks.find(off) != module->basic_blocks.end()) {
+      continue;
+    }
     TranslateBasicBlock(address, module, &queue, &offset_fixes);
-    queue.erase(address);
   }
 
   for (auto iter = offset_fixes.begin(); iter != offset_fixes.end(); iter++) {
@@ -908,7 +973,18 @@ void TinyInst::OnModuleUninstrumented(ModuleInfo* module) {
 // clears all instrumentation data from module locally
 // and if clear_remote_data is set, also in the remote process
 void TinyInst::ClearInstrumentation(ModuleInfo *module) {
-  if (module->instrumented_code_remote) {
+  if (module->jit_shared) {
+#if (defined(WIN32) || defined(_WIN32) || defined(__WIN32)) && !defined(ARM64)
+    RemoteFreeShared(module->instrumented_code_local,
+                     module->instrumented_code_shm_handle,
+                     IsTargetAlive() ? module->instrumented_code_remote : NULL,
+                     module->instrumented_code_size);
+#endif
+    module->instrumented_code_local = NULL;
+    module->instrumented_code_remote = NULL;
+    module->instrumented_code_shm_handle = NULL;
+    module->jit_shared = false;
+  } else if (module->instrumented_code_remote) {
     RemoteFree(module->instrumented_code_remote,
                module->instrumented_code_size);
     module->instrumented_code_remote = NULL;
@@ -954,53 +1030,126 @@ void TinyInst::InstrumentModule(ModuleInfo *module) {
     return;
   }
   
-  ExtractCodeRanges(module->module_header,
-                    module->min_address,
-                    module->max_address,
-                    &module->executable_ranges,
-                    &module->code_size,
-                    module->do_protect);
+  size_t image_size = module->max_address - module->min_address;
+  bool can_use_cache = (!patch_module_entries) &&
+                       (!module->cached_code_ranges.empty()) &&
+                       (module->cached_min_address == module->min_address) &&
+                       (module->cached_image_size == image_size);
+  if (can_use_cache) {
+    module->executable_ranges.clear();
+    module->code_size = 0;
+    for (auto &cr : module->cached_code_ranges) {
+      AddressRange r;
+      r.from = module->min_address + cr.rva_from;
+      r.to = module->min_address + cr.rva_to;
+      r.data = cr.data.data();
+      module->executable_ranges.push_back(r);
+      module->code_size += (r.to - r.from);
+    }
+    module->using_cached_code_ranges = true;
+    if (module->do_protect) {
+      ProtectCodeRanges(&module->executable_ranges);
+    }
+  } else {
+    module->using_cached_code_ranges = false;
+    ExtractCodeRanges(module->module_header,
+                      module->min_address,
+                      module->max_address,
+                      &module->executable_ranges,
+                      &module->code_size,
+                      module->do_protect);
+    if (!patch_module_entries && !module->executable_ranges.empty()) {
+      module->cached_min_address = module->min_address;
+      module->cached_image_size = image_size;
+      module->cached_code_ranges.clear();
+      module->cached_code_ranges.reserve(module->executable_ranges.size());
+      for (const auto &r : module->executable_ranges) {
+        CachedCodeRange cr;
+        cr.rva_from = r.from - module->min_address;
+        cr.rva_to = r.to - module->min_address;
+        size_t sz = r.to - r.from;
+        cr.data.resize(sz);
+        memcpy(cr.data.data(), r.data, sz);
+        module->cached_code_ranges.push_back(std::move(cr));
+      }
+    }
+  }
 
   // allocate buffer for instrumented code
   module->instrumented_code_size = module->code_size * CODE_SIZE_MULTIPLIER;
   if ((indirect_instrumentation_mode == II_GLOBAL) ||
       (indirect_instrumentation_mode == II_AUTO))
   {
+#ifndef ARM64
+    if (child_ptr_size == 8) {
+      module->instrumented_code_size += 2 * child_ptr_size * JUMPTABLE_SIZE + 64;
+    } else {
+      module->instrumented_code_size += child_ptr_size * JUMPTABLE_SIZE;
+    }
+#else
     module->instrumented_code_size += child_ptr_size * JUMPTABLE_SIZE;
+#endif
   }
 
   module->instrumented_code_allocated = 0;
-  module->instrumented_code_local =
-    (char *)malloc(module->instrumented_code_size);
-  if (!module->instrumented_code_local) {
-    FATAL("Error allocating local code buffer\n");
-  }
-
   module->jit_rwx = false;
-  MemoryProtection code_prot = rwx_jit ? READWRITEEXECUTE : READEXECUTE;
-  module->instrumented_code_remote =
-#ifdef ARM64
-    (char *)RemoteAllocate(module->instrumented_code_size,
-                           code_prot);
-#else
-    (char *)RemoteAllocateNear((uint64_t)module->min_address,
-                               (uint64_t)module->max_address,
-                               module->instrumented_code_size,
-                               code_prot);
+  module->jit_shared = false;
+  module->instrumented_code_local = NULL;
+  module->instrumented_code_remote = NULL;
+  module->instrumented_code_shm_handle = NULL;
+
+#if (defined(WIN32) || defined(_WIN32) || defined(__WIN32)) && !defined(ARM64)
+  {
+    void *local_buf = NULL;
+    void *shm_handle = NULL;
+    module->instrumented_code_remote = (char *)RemoteAllocateSharedNear(
+        (uint64_t)module->min_address,
+        (uint64_t)module->max_address,
+        module->instrumented_code_size,
+        READEXECUTE,
+        &local_buf,
+        &shm_handle);
+    if (module->instrumented_code_remote) {
+      module->instrumented_code_local = (char *)local_buf;
+      module->instrumented_code_shm_handle = shm_handle;
+      module->jit_shared = true;
+      module->jit_rwx = true;
+    }
+  }
 #endif
-  if (module->instrumented_code_remote && rwx_jit) {
-    module->jit_rwx = true;
-  } else if (!module->instrumented_code_remote && rwx_jit) {
+
+  if (!module->jit_shared) {
+    module->instrumented_code_local =
+      (char *)malloc(module->instrumented_code_size);
+    if (!module->instrumented_code_local) {
+      FATAL("Error allocating local code buffer\n");
+    }
+
+    MemoryProtection code_prot = rwx_jit ? READWRITEEXECUTE : READEXECUTE;
+    module->instrumented_code_remote =
 #ifdef ARM64
-    module->instrumented_code_remote =
-        (char *)RemoteAllocate(module->instrumented_code_size, READEXECUTE);
+      (char *)RemoteAllocate(module->instrumented_code_size,
+                             code_prot);
 #else
-    module->instrumented_code_remote =
-        (char *)RemoteAllocateNear((uint64_t)module->min_address,
-                                   (uint64_t)module->max_address,
-                                   module->instrumented_code_size,
-                                   READEXECUTE);
+      (char *)RemoteAllocateNear((uint64_t)module->min_address,
+                                 (uint64_t)module->max_address,
+                                 module->instrumented_code_size,
+                                 code_prot);
 #endif
+    if (module->instrumented_code_remote && rwx_jit) {
+      module->jit_rwx = true;
+    } else if (!module->instrumented_code_remote && rwx_jit) {
+#ifdef ARM64
+      module->instrumented_code_remote =
+          (char *)RemoteAllocate(module->instrumented_code_size, READEXECUTE);
+#else
+      module->instrumented_code_remote =
+          (char *)RemoteAllocateNear((uint64_t)module->min_address,
+                                     (uint64_t)module->max_address,
+                                     module->instrumented_code_size,
+                                     READEXECUTE);
+#endif
+    }
   }
 
   if (!module->instrumented_code_remote) {
@@ -1026,6 +1175,36 @@ void TinyInst::InstrumentModule(ModuleInfo *module) {
   OnModuleInstrumented(module);
 
   if (patch_module_entries) PatchModuleEntries(module);
+
+  // Pre-translate and pre-populate global jumptables for previously seen
+  // intra-module indirect targets to eliminate INT3 storms after restarts.
+  if ((indirect_instrumentation_mode == II_GLOBAL ||
+       indirect_instrumentation_mode == II_AUTO) &&
+      (!module->known_indirect_rvas.empty() || !module->known_icall_rvas.empty())) {
+    IndirectBreakpoinInfo empty_bp = {};
+    auto prefill = [&](const std::unordered_set<uint32_t> &rvas,
+                       size_t table_base,
+                       bool preserve_flags) {
+      if (!table_base) return;
+      for (uint32_t rva : rvas) {
+        size_t orig = module->min_address + rva;
+        if (!GetRegion(module, orig)) continue;
+        size_t trans = GetTranslatedAddress(module, orig);
+#ifdef ARM64
+        size_t list_head_offset = table_base +
+            (orig & ((JUMPTABLE_SIZE - 1) * child_ptr_size));
+#else
+        size_t hash_addr = (child_ptr_size == 8) ? (orig >> 1) : orig;
+        size_t list_head_offset = table_base +
+            (hash_addr & ((JUMPTABLE_SIZE - 1) * child_ptr_size));
+#endif
+        AddTranslatedJump(module, module, orig, trans, list_head_offset,
+                          empty_bp, true, preserve_flags);
+      }
+    };
+    prefill(module->known_indirect_rvas, module->jumptable_offset, true);
+    prefill(module->known_icall_rvas, module->jumptable_icall_offset, false);
+  }
 }
 
 void TinyInst::PatchPointersLocal(char* buf, size_t size, std::unordered_map<size_t, size_t>& search_replace, bool commit_code, ModuleInfo* module) {
@@ -1244,6 +1423,18 @@ void TinyInst::OnProcessExit() {
   {
     ModuleInfo *cur_module = *iter;
     cur_module->loaded = false;
+#if (defined(WIN32) || defined(_WIN32) || defined(__WIN32)) && !defined(ARM64)
+    if (cur_module->jit_shared) {
+      RemoteFreeShared(cur_module->instrumented_code_local,
+                       cur_module->instrumented_code_shm_handle,
+                       NULL,
+                       cur_module->instrumented_code_size);
+      cur_module->instrumented_code_local = NULL;
+      cur_module->instrumented_code_remote = NULL;
+      cur_module->instrumented_code_shm_handle = NULL;
+      cur_module->jit_shared = false;
+    }
+#endif
     cur_module->ClearInstrumentation();
     OnModuleUninstrumented(cur_module);
   }

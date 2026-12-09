@@ -149,6 +149,7 @@ protected:
                               ModuleInfo *next_module,
                               size_t previous_address,
                               size_t next_address) {}
+  virtual bool HasEdgeInstrumentation() { return false; }
 
   virtual InstructionResult InstrumentInstruction(ModuleInfo *module,
                                                   Instruction& inst,
@@ -181,14 +182,15 @@ private:
   size_t GetTranslatedAddress(ModuleInfo *module, size_t address);
   void TranslateBasicBlock(char *address,
                            ModuleInfo *module,
-                           std::set<char *> *queue,
-                           std::list<std::pair<uint32_t, uint32_t>> *offset_fixes);
+                           std::vector<char *> *queue,
+                           std::vector<std::pair<uint32_t, uint32_t>> *offset_fixes);
   void TranslateBasicBlockRecursive(char *address, ModuleInfo *module);
   void FixOffsetOrEnqueue(ModuleInfo *module,
                           uint32_t bb,
                           uint32_t jmp_offset,
-                          std::set<char *> *queue,
-                          std::list<std::pair<uint32_t, uint32_t>> *offset_fixes);
+                          std::vector<char *> *queue,
+                          std::vector<std::pair<uint32_t, uint32_t>> *offset_fixes);
+  char *fallthrough_next = NULL;
   void InvalidInstruction(ModuleInfo* module);
 
   // relative jump outside of current module
@@ -226,7 +228,8 @@ private:
                            size_t actual_target,
                            size_t list_head_offset,
                            IndirectBreakpoinInfo& breakpoint_info,
-                           bool global_indirect);
+                           bool global_indirect,
+                           bool preserve_flags = true);
   bool HandleIndirectJMPBreakpoint(void *address);
 
   void PatchPointersLocal(char* buf, size_t size,
@@ -287,6 +290,12 @@ struct IndirectBreakpoinInfo {
 #endif
 };
 
+struct CachedCodeRange {
+  size_t rva_from;
+  size_t rva_to;
+  std::vector<char> data;
+};
+
 class ModuleInfo {
  public:
   ModuleInfo();
@@ -306,6 +315,8 @@ class ModuleInfo {
   char *instrumented_code_local;
   char *instrumented_code_remote;
   char *instrumented_code_remote_previous;
+  void *instrumented_code_shm_handle = NULL;
+  bool jit_shared = false;
 
   std::unordered_map<uint32_t, uint32_t> basic_blocks;
 
@@ -313,6 +324,7 @@ class ModuleInfo {
   std::map<size_t, size_t> address_map;
 
   size_t br_indirect_newtarget_global;
+  size_t br_indirect_newtarget_global_icall = 0;
 
   // per callsite jumplist breakpoint
   // from breakpoint address to list head offset
@@ -320,6 +332,8 @@ class ModuleInfo {
 
   size_t jumptable_offset;
   size_t jumptable_address_offset;
+  size_t jumptable_icall_offset = 0;
+  size_t jumptable_icall_address_offset = 0;
 
   std::unordered_set<size_t> invalid_instructions;
   std::unordered_map<size_t, size_t> outside_jumps;
@@ -331,6 +345,14 @@ class ModuleInfo {
   
   bool do_protect;
   bool jit_rwx = false;
+  bool using_cached_code_ranges = false;
+
+  // Cross-restart caches (persist across ClearInstrumentation)
+  size_t cached_min_address = 0;
+  size_t cached_image_size = 0;
+  std::vector<CachedCodeRange> cached_code_ranges;
+  std::unordered_set<uint32_t> known_indirect_rvas;
+  std::unordered_set<uint32_t> known_icall_rvas;
 
   // clients can use this to store additional data
   // about the module
