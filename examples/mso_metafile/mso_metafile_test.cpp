@@ -3,6 +3,8 @@
 
 #include <windows.h>
 #include <objbase.h>
+#include <shlwapi.h>
+#include <gdiplus.h>
 
 #include <cstdint>
 #include <cstdio>
@@ -29,12 +31,14 @@ static constexpr uintptr_t ORD_CBOA_FROM_HMETAFILE    = 35748; // int __cdecl Cb
 static constexpr uintptr_t ORD_FSCAN_METAFILE_RECORD  = 55803; // int __cdecl FScanMetaFileRecord(HMETAFILE, METAFILEINFO*)
 static constexpr uintptr_t ORD_MSO_FCREATE_EMF_BLIP   = 53218; // int __cdecl MsoFCreateEmfBlip(IMsoBlip**, HENHMETAFILE, MSOABORT*)
 static constexpr uintptr_t ORD_MSO_PIB_FROM_WZ_OPTS   = 2532;  // IMsoBlip* __cdecl MsoPibFromWzOptions(wchar_t const*, u32, MSOABORT*, wchar_t const*, int)
+static constexpr uintptr_t ORD_MSO_FLOAD_BLIP         = 50755; // int __cdecl MsoFLoadBlip(MSOBLIPTYPE, IMsoBlip**, IStream*, MSOABORT*)
 
 using FnCbOAFromHemf        = int(__cdecl *)(HENHMETAFILE, uint8_t *, int);
 using FnCbOAFromHmf         = int(__cdecl *)(HMETAFILE, uint8_t *, int);
 using FnFScanMetaFileRecord = int(__cdecl *)(HMETAFILE, uint8_t *);
 using FnMsoFCreateEmfBlip   = int(__cdecl *)(void **, HENHMETAFILE, void *);
 using FnMsoPibFromWzOptions = void *(__cdecl *)(const wchar_t *, uint32_t, void *, const wchar_t *, int);
+using FnMsoFLoadBlip        = int(__cdecl *)(int, void **, IStream *, void *);
 
 static HMODULE g_hmso = nullptr;
 static FnCbOAFromHemf        g_cb_oa_hemf       = nullptr;
@@ -42,9 +46,13 @@ static FnCbOAFromHmf         g_cb_oa_hmf        = nullptr;
 static FnFScanMetaFileRecord g_fscan_wmf        = nullptr;
 static FnMsoFCreateEmfBlip   g_fcreate_emf_blip = nullptr;
 static FnMsoPibFromWzOptions g_pib_from_wz      = nullptr;
+static FnMsoFLoadBlip        g_fload_blip       = nullptr;
 
 static uint8_t g_oa_buf[65536];
 static uint8_t g_sample_buf[MAX_SAMPLE_SIZE];
+static uint8_t g_stream_buf[64 + MAX_SAMPLE_SIZE];
+static uint8_t g_dib_bits[64 * 64 * 4];
+static ULONG_PTR g_gdiplus_token = 0;
 
 static const wchar_t *kDefaultMsoDir =
     L"E:\\office\\artifacts\\staging\\c2r-mec-202611-202612\\16.0.20527.20194\\pe4mec";
@@ -79,6 +87,8 @@ static bool init_mso(const std::wstring &mso_dir) {
   }
 
   CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+  Gdiplus::GdiplusStartupInput gdip_input;
+  Gdiplus::GdiplusStartup(&g_gdiplus_token, &gdip_input, nullptr);
   SetDllDirectoryW(mso_dir.c_str());
 
   g_hmso = LoadLibraryExW(mso_dll.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
@@ -95,14 +105,15 @@ static bool init_mso(const std::wstring &mso_dir) {
   g_fscan_wmf        = get_ordinal<FnFScanMetaFileRecord>(g_hmso, ORD_FSCAN_METAFILE_RECORD);
   g_fcreate_emf_blip = get_ordinal<FnMsoFCreateEmfBlip>(g_hmso, ORD_MSO_FCREATE_EMF_BLIP);
   g_pib_from_wz      = get_ordinal<FnMsoPibFromWzOptions>(g_hmso, ORD_MSO_PIB_FROM_WZ_OPTS);
+  g_fload_blip       = get_ordinal<FnMsoFLoadBlip>(g_hmso, ORD_MSO_FLOAD_BLIP);
 
-  if (!g_cb_oa_hemf || !g_cb_oa_hmf || !g_fscan_wmf || !g_fcreate_emf_blip || !g_pib_from_wz) {
+  if (!g_cb_oa_hemf || !g_cb_oa_hmf || !g_fscan_wmf || !g_fcreate_emf_blip || !g_pib_from_wz || !g_fload_blip) {
     fprintf(stderr, "[!] Failed to resolve one or more MSO.dll metafile ordinal exports\n");
     return false;
   }
 
   if (!g_quiet) {
-    printf("[+] Resolved all 5 metafile ordinal exports from MSO.dll\n");
+    printf("[+] Resolved all 6 metafile ordinal exports from MSO.dll\n");
   }
   return true;
 }
@@ -160,6 +171,119 @@ static int setup_shmem(const char *name) {
   return 1;
 }
 
+// Exercise IMsoBlip virtual methods (rendering, export, conversion, save, rotation, optimize)
+// using exact vtable slots verified against MSO.pdb (16.0.20527.20194).
+static void exercise_mso_blip(void *pib, int bt) {
+  if (!pib) return;
+  auto **vt = *reinterpret_cast<void ***>(pib);
+
+  // [26] GetExtent(POINT*), [28] GetDimensions(POINT*)
+  using FnGetPt = void(__cdecl *)(void *, POINT *);
+  POINT pt = {};
+  reinterpret_cast<FnGetPt>(vt[26])(pib, &pt);
+  reinterpret_cast<FnGetPt>(vt[28])(pib, &pt);
+
+  // [31] ProtoBlip::FDrawToDib -> creates MSODC + DIBSection and calls [30] EmfBlip/WmfBlip::FDraw
+  using FnDrawToDib = int(__cdecl *)(void *, BITMAPINFO *, void *, const void *, int, void *);
+  BITMAPINFO bmi = {};
+  bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+  bmi.bmiHeader.biWidth = 64;
+  bmi.bmiHeader.biHeight = 64;
+  bmi.bmiHeader.biPlanes = 1;
+  bmi.bmiHeader.biBitCount = 32;
+  bmi.bmiHeader.biCompression = BI_RGB;
+  bmi.bmiHeader.biSizeImage = sizeof(g_dib_bits);
+  uint8_t bdp[256] = {};
+  reinterpret_cast<FnDrawToDib>(vt[31])(pib, &bmi, g_dib_bits, bdp, 0, nullptr);
+  bdp[0x2C] = 0x20; // alternate playback flag branch in EmfBlip::FDraw
+  reinterpret_cast<FnDrawToDib>(vt[31])(pib, &bmi, g_dib_bits, bdp, 0, nullptr);
+
+  // [17] FExport(IStream*, bt, flags, abort) to EMF (2), WMF (3), PNG (6) + [19] FSave
+  using FnExport = int(__cdecl *)(void *, IStream *, int, uint64_t, void *);
+  using FnSave   = int(__cdecl *)(void *, IStream *, int, const void *);
+  IStream *out_stm = SHCreateMemStream(nullptr, 0);
+  if (out_stm) {
+    LARGE_INTEGER zero = {};
+    reinterpret_cast<FnExport>(vt[17])(pib, out_stm, 2, 0, nullptr);
+    out_stm->Seek(zero, STREAM_SEEK_SET, nullptr);
+    reinterpret_cast<FnExport>(vt[17])(pib, out_stm, 3, 0, nullptr);
+    out_stm->Seek(zero, STREAM_SEEK_SET, nullptr);
+    reinterpret_cast<FnExport>(vt[17])(pib, out_stm, 6, 0, nullptr);
+    out_stm->Seek(zero, STREAM_SEEK_SET, nullptr);
+    reinterpret_cast<FnSave>(vt[19])(pib, out_stm, bt, nullptr);
+    out_stm->Release();
+  }
+
+  // [22] FCloneWithRotation(&pib_rot, axis, angle)
+  using FnCloneRot = int(__cdecl *)(void *, void **, int, int);
+  void *pib_rot = nullptr;
+  if (reinterpret_cast<FnCloneRot>(vt[22])(pib, &pib_rot, 0, 90) && pib_rot) {
+    static_cast<IUnknown *>(pib_rot)->Release();
+  }
+
+  // [35] PibOptimize()
+  using FnOpt = void *(__cdecl *)(void *);
+  void *pib_opt = reinterpret_cast<FnOpt>(vt[35])(pib);
+  if (pib_opt && pib_opt != pib) {
+    static_cast<IUnknown *>(pib_opt)->Release();
+  }
+
+  // [36] FGetIStream(bt, IStream**)
+  using FnGetStm = int(__cdecl *)(void *, int, IStream **);
+  IStream *blip_stm = nullptr;
+  if (reinterpret_cast<FnGetStm>(vt[36])(pib, bt, &blip_stm) && blip_stm) {
+    blip_stm->Release();
+  }
+
+  // [24] Hmf() & [25] Hemf() metafile conversion/decode
+  using FnHmf  = HMETAFILE(__cdecl *)(void *, const wchar_t *, unsigned long, void *);
+  using FnHemf = HENHMETAFILE(__cdecl *)(void *, HDC, const wchar_t *, void *);
+  HMETAFILE hmf_out = reinterpret_cast<FnHmf>(vt[24])(pib, nullptr, 0, nullptr);
+  if (hmf_out) DeleteMetaFile(hmf_out);
+  HENHMETAFILE hemf_out = reinterpret_cast<FnHemf>(vt[25])(pib, nullptr, nullptr, nullptr);
+  if (hemf_out) DeleteEnhMetaFile(hemf_out);
+}
+
+// Wrap raw EMF/WMF bytes into an uncompressed MS-ODRAW OfficeArtBlip stream
+// (8B FBH + 16B UID + 34B MetafileHeader) and load via MsoFLoadBlip (pure in-memory IStream).
+static void fuzz_via_istream(const uint8_t *data, uint32_t size, int bt) {
+  if (!data || size == 0 || size > MAX_SAMPLE_SIZE) return;
+  const uint16_t ver_inst = (bt == 2) ? static_cast<uint16_t>(0x3D4u << 4) : static_cast<uint16_t>(0x216u << 4);
+  const uint16_t rec_type = (bt == 2) ? 0xF01Au : 0xF01Bu;
+  const uint32_t body_len = 16u + 34u + size;
+
+  uint8_t *p = g_stream_buf;
+  // 8-byte MSOFBH
+  memcpy(p + 0, &ver_inst, 2);
+  memcpy(p + 2, &rec_type, 2);
+  memcpy(p + 4, &body_len, 4);
+  // 16-byte MD4UID (non-zero)
+  memset(p + 8, 0x01, 16);
+  // 34-byte OfficeArtMetafileHeader (uncompressed: compression=0xFE, filter=0xFE)
+  uint8_t *mh = p + 24;
+  int32_t rc[4] = {0, 0, 100, 100};
+  int32_t pt[2] = {1000000, 1000000};
+  memcpy(mh + 0, &size, 4);
+  memcpy(mh + 4, rc, 16);
+  memcpy(mh + 20, pt, 8);
+  memcpy(mh + 28, &size, 4);
+  mh[32] = 0xFE; // uncompressed
+  mh[33] = 0xFE; // filter none
+  memcpy(p + 58, data, size);
+
+  IStream *stm = SHCreateMemStream(g_stream_buf, 58u + size);
+  if (!stm) return;
+  try {
+    void *pib = nullptr;
+    if (g_fload_blip(bt, &pib, stm, nullptr) && pib) {
+      exercise_mso_blip(pib, bt);
+      static_cast<IUnknown *>(pib)->Release();
+    }
+  } catch (...) {
+  }
+  stm->Release();
+}
+
 // Exported Jackalope fuzz target function.
 // Accepts either a file path (-f) or shared memory name (-m).
 extern "C" __declspec(dllexport) void fuzz(char *name) {
@@ -191,25 +315,89 @@ extern "C" __declspec(dllexport) void fuzz(char *name) {
   // Try parsing input as EMF in memory
   HENHMETAFILE hemf = SetEnhMetaFileBits(sample_size, g_sample_buf);
   if (hemf) {
-    void *pib = nullptr;
-    g_fcreate_emf_blip(&pib, hemf, nullptr);
-    g_cb_oa_hemf(hemf, g_oa_buf, static_cast<int>(sizeof(g_oa_buf)));
+    try {
+      void *pib = nullptr;
+      if (g_fcreate_emf_blip(&pib, hemf, nullptr) && pib) {
+        exercise_mso_blip(pib, 2);
+        static_cast<IUnknown *>(pib)->Release();
+      }
+      g_cb_oa_hemf(hemf, g_oa_buf, static_cast<int>(sizeof(g_oa_buf)));
+    } catch (...) {
+    }
     DeleteEnhMetaFile(hemf);
   }
 
-  // Try parsing input as WMF in memory
-  HMETAFILE hmf = SetMetaFileBitsEx(sample_size, g_sample_buf);
+  // Try parsing input as WMF in memory (strip 22-byte Placeable Aldus header 0x9AC6CDD7 if present)
+  const uint8_t *wmf_ptr = g_sample_buf;
+  uint32_t wmf_size = sample_size;
+  bool is_placeable_wmf = false;
+  if (sample_size > 22) {
+    uint32_t magic = 0;
+    memcpy(&magic, g_sample_buf, sizeof(magic));
+    if (magic == 0x9AC6CDD7u) {
+      is_placeable_wmf = true;
+      wmf_ptr = g_sample_buf + 22;
+      wmf_size = sample_size - 22;
+    }
+  }
+  HMETAFILE hmf = SetMetaFileBitsEx(wmf_size, wmf_ptr);
   if (hmf) {
-    uint8_t mfi[256] = {};
-    g_fscan_wmf(hmf, mfi);
-    g_cb_oa_hmf(hmf, g_oa_buf, static_cast<int>(sizeof(g_oa_buf)));
+    try {
+      uint8_t mfi[256] = {};
+      g_fscan_wmf(hmf, mfi);
+      g_cb_oa_hmf(hmf, g_oa_buf, static_cast<int>(sizeof(g_oa_buf)));
+    } catch (...) {
+    }
     DeleteMetaFile(hmf);
   }
 
-  // Optionally also exercise file-path API in -f mode
-  if (!g_use_shared_memory && g_include_file_api && name && *name) {
-    std::wstring wpath = utf8_to_wide(name);
-    g_pib_from_wz(wpath.c_str(), 0, nullptr, nullptr, 0);
+  // Pure in-memory IStream blip loading + IMsoBlip rendering/export (zero disk I/O, zero cache leak)
+  if (sample_size >= 18) {
+    if (hemf != nullptr || (!is_placeable_wmf && hmf == nullptr)) {
+      fuzz_via_istream(g_sample_buf, sample_size, 2); // msoblipEMF
+    }
+    if (hmf != nullptr || is_placeable_wmf) {
+      fuzz_via_istream(wmf_ptr, wmf_size, 3); // msoblipWMF
+    }
+  }
+
+  // Optionally also exercise file-path API (MsoPibFromWzOptions) in -f or -m mode
+  if (g_include_file_api && sample_size >= 18) {
+    if (!g_use_shared_memory && name && *name) {
+      std::wstring wpath = utf8_to_wide(name);
+      try {
+        void *pib = g_pib_from_wz(wpath.c_str(), 0, nullptr, nullptr, 0);
+        if (pib) static_cast<IUnknown *>(pib)->Release();
+      } catch (...) {
+      }
+    } else if (g_use_shared_memory) {
+      static std::wstring s_tmp_emf;
+      static std::wstring s_tmp_wmf;
+      if (s_tmp_emf.empty()) {
+        wchar_t tmp_dir[MAX_PATH] = {};
+        GetTempPathW(MAX_PATH, tmp_dir);
+        wchar_t buf[MAX_PATH] = {};
+        swprintf(buf, MAX_PATH, L"%lsmso_mf_%lu.emf", tmp_dir, GetCurrentProcessId());
+        s_tmp_emf = buf;
+        swprintf(buf, MAX_PATH, L"%lsmso_mf_%lu.wmf", tmp_dir, GetCurrentProcessId());
+        s_tmp_wmf = buf;
+      }
+      bool is_wmf = is_placeable_wmf || (hmf != nullptr && hemf == nullptr);
+      const std::wstring &tmp_path = is_wmf ? s_tmp_wmf : s_tmp_emf;
+      HANDLE hf = CreateFileW(tmp_path.c_str(), GENERIC_WRITE,
+                              FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                              nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_TEMPORARY, nullptr);
+      if (hf != INVALID_HANDLE_VALUE) {
+        DWORD written = 0;
+        WriteFile(hf, g_sample_buf, sample_size, &written, nullptr);
+        CloseHandle(hf);
+        try {
+          void *pib = g_pib_from_wz(tmp_path.c_str(), 0, nullptr, nullptr, 0);
+          if (pib) static_cast<IUnknown *>(pib)->Release();
+        } catch (...) {
+        }
+      }
+    }
   }
 }
 
@@ -355,6 +543,10 @@ int main(int argc, char **argv) {
     rc = run_standalone(custom_emf, bench_iters);
   }
 
+  if (g_gdiplus_token) {
+    Gdiplus::GdiplusShutdown(g_gdiplus_token);
+    g_gdiplus_token = 0;
+  }
   CoUninitialize();
   return rc;
 }

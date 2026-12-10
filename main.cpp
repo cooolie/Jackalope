@@ -21,6 +21,7 @@ limitations under the License.
 #include "mutators/grammar/grammar.h"
 #include "mutators/grammar/grammarmutator.h"
 #include "mutators/grammar/grammarminimizer.h"
+#include "mutators/metafile/jackalope_metafile_mutator.h"
 
 
 class BinaryFuzzer : public Fuzzer {
@@ -189,6 +190,56 @@ void TestGrammar(char* grammar_path) {
   }
 }
 
+class MetafileFuzzer : public Fuzzer {
+protected:
+  Mutator* CreateMutator(int argc, char** argv, ThreadContext* tc) override;
+  Minimizer* CreateMinimizer(int argc, char** argv, ThreadContext* tc) override;
+};
+
+Mutator* MetafileFuzzer::CreateMutator(int argc, char** argv, ThreadContext* tc) {
+  bool metafile_only = GetBinaryOption("-metafile_only", argc, argv, false);
+  int max_steps = GetIntOption("-metafile_max_steps", argc, argv, 4);
+  if (max_steps < 1) max_steps = 1;
+  bool full_fixup = GetBinaryOption("-metafile_full_fixup", argc, argv, false);
+  bool valid_only = GetBinaryOption("-metafile_valid_only", argc, argv, false);
+  int crossover_pct = GetIntOption("-metafile_crossover_pct", argc, argv, 25);
+  if (crossover_pct < 0) crossover_pct = 0;
+  if (crossover_pct > 100) crossover_pct = 100;
+  int nrounds = GetIntOption("-nrounds", argc, argv,
+      GetIntOption("-iterations_per_round", argc, argv, 1000));
+  if (nrounds < 1) nrounds = 1;
+  int max_sample_size = GetIntOption("-max_sample_size", argc, argv, 1 << 20);
+  if (max_sample_size < 1024) max_sample_size = 1024;
+
+  metafile::MutateOptions opts;
+  opts.max_size = static_cast<size_t>(max_sample_size);
+  opts.min_steps = 1;
+  opts.max_steps = static_cast<uint32_t>(max_steps);
+  opts.fixup = (full_fixup || valid_only)
+      ? metafile::FixupMode::Full
+      : metafile::FixupMode::Random;
+  opts.allow_invalid = !valid_only;
+
+  auto* mf_mutator = new metafile::JackalopeMetafileMutator(
+      opts, static_cast<uint32_t>(crossover_pct), 0);
+
+  if (metafile_only) {
+    return new NRoundMutator(mf_mutator, static_cast<size_t>(nrounds));
+  }
+
+  PSelectMutator* pselect = new PSelectMutator();
+  pselect->AddMutator(mf_mutator, 0.85);
+  pselect->AddMutator(new ByteFlipMutator(), 0.08);
+  pselect->AddMutator(new InterestingValueMutator(true), 0.07);
+  return new NRoundMutator(pselect, static_cast<size_t>(nrounds));
+}
+
+Minimizer* MetafileFuzzer::CreateMinimizer(int argc, char** argv, ThreadContext* tc) {
+  int max_sample_size = GetIntOption("-max_sample_size", argc, argv, 1 << 20);
+  if (max_sample_size < 1024) max_sample_size = 1024;
+  return new metafile::JackalopeMetafileMinimizer(static_cast<size_t>(max_sample_size));
+}
+
 int main(int argc, char **argv)
 {
   Fuzzer* fuzzer;
@@ -202,6 +253,9 @@ int main(int argc, char **argv)
   grammar = GetOption("-grammar", argc, argv);
   if (grammar) {
     fuzzer = new GrammarFuzzer(grammar);
+  } else if (GetBinaryOption("-metafile", argc, argv, false) ||
+             GetBinaryOption("-metafile_only", argc, argv, false)) {
+    fuzzer = new MetafileFuzzer();
   } else {
     fuzzer = new BinaryFuzzer();
   }

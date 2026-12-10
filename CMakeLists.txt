@@ -13,7 +13,7 @@
 # limitations under the License.
 
 cmake_minimum_required(VERSION "3.10")
-set (CMAKE_CXX_STANDARD 17)
+set (CMAKE_CXX_STANDARD 20)
 
 add_subdirectory(TinyInst)
 
@@ -101,6 +101,13 @@ add_library(fuzzerlib STATIC
   mutators/grammar/grammarmutator.cpp
   mutators/grammar/grammarminimizer.h
   mutators/grammar/grammarminimizer.cpp
+  mutators/metafile/metafile_fuzz_mutator.h
+  mutators/metafile/metafile_fuzz_detail.h
+  mutators/metafile/metafile_fuzz_ir.cpp
+  mutators/metafile/metafile_fuzz_wmf.cpp
+  mutators/metafile/metafile_fuzz_emf.cpp
+  mutators/metafile/metafile_fuzz_mutator.cpp
+  mutators/metafile/jackalope_metafile_mutator.h
   ${platform_specific_sources}
   )
   
