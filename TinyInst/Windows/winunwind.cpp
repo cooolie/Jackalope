@@ -177,7 +177,20 @@ void WinUnwindGenerator::OnModuleInstrumented(ModuleInfo* module) {
 
       if (function_start >= function_end) continue;
 
-      UnwindInfo* unwind_info = ReadUnwindInfo(module, modulebuf, image_size, unwind_info_offset);
+      uint32_t resolved_unwind_offset = unwind_info_offset;
+      int indirection_depth = 0;
+      while (resolved_unwind_offset & 1) {
+        uint32_t rf_rva = resolved_unwind_offset & ~1u;
+        if ((size_t)rf_rva + 3 * sizeof(DWORD) > image_size || ++indirection_depth > 16) {
+          resolved_unwind_offset = 0;
+          break;
+        }
+        resolved_unwind_offset = *((DWORD*)(modulebuf + rf_rva + 2 * sizeof(DWORD)));
+      }
+      if (!resolved_unwind_offset) continue;
+
+      UnwindInfo* unwind_info = ReadUnwindInfo(module, modulebuf, image_size, resolved_unwind_offset);
+      if (!unwind_info) continue;
 
       FunctionInfo *new_info = new FunctionInfo;
 
@@ -189,7 +202,7 @@ void WinUnwindGenerator::OnModuleInstrumented(ModuleInfo* module) {
       new_info->unwind_info = unwind_info;
 
       unwind_data->original_function_infos.push_back(new_info);
-      cm.funcs.push_back({function_start, function_end, func_info_rva, unwind_info_offset});
+      cm.funcs.push_back({function_start, function_end, func_info_rva, resolved_unwind_offset});
     }
 
     cm.unwinds.reserve(unwind_data->unwind_infos.size());
@@ -222,7 +235,7 @@ void WinUnwindGenerator::OnModuleInstrumented(ModuleInfo* module) {
   }
 
   for (auto pair : unwind_data->unwind_infos) {
-    WriteUnwindInfo(module, pair.second);
+    if (pair.second) WriteUnwindInfo(module, pair.second);
   }
 
   size_t code_size_after = module->instrumented_code_allocated;
@@ -237,11 +250,27 @@ UnwindInfo* WinUnwindGenerator::ReadUnwindInfo(ModuleInfo* module, unsigned char
     return iter->second;
   }
 
+  uint32_t original_offset = unwind_info_offset;
   UnwindInfo* new_info = new UnwindInfo();
-  unwind_data->unwind_infos[unwind_info_offset] = new_info;
+  unwind_data->unwind_infos[original_offset] = new_info;
 
   // need to loop here because of chained unwind infos
+  int chain_depth = 0;
   while (1) {
+    int indirection_depth = 0;
+    while (unwind_info_offset & 1) {
+      uint32_t rf_rva = unwind_info_offset & ~1u;
+      if ((size_t)rf_rva + 3 * sizeof(DWORD) > image_size || ++indirection_depth > 16) {
+        WARN("Invalid indirect RUNTIME_FUNCTION RVA 0x%x\n", unwind_info_offset);
+        break;
+      }
+      unwind_info_offset = *((DWORD*)(modulebuf + rf_rva + 2 * sizeof(DWORD)));
+    }
+    if ((unwind_info_offset & 1) || (size_t)unwind_info_offset + 4 > image_size || ++chain_depth > 32) {
+      WARN("Out-of-bounds or cyclic UNWIND_INFO offset 0x%x\n", unwind_info_offset);
+      break;
+    }
+
     BYTE* unwind_info = modulebuf + unwind_info_offset;
 
     size_t handler_address = 0;
@@ -265,21 +294,34 @@ UnwindInfo* WinUnwindGenerator::ReadUnwindInfo(ModuleInfo* module, unsigned char
     BYTE frame_register = *unwind_info;
     unwind_info += 1;
 
+    size_t aligned_codes = (size_t)num_unwind_codes + (num_unwind_codes & 1);
+    if ((size_t)(unwind_info - modulebuf) + sizeof(USHORT) * aligned_codes > image_size) {
+      WARN("UNWIND_INFO codes out of bounds at 0x%x\n", unwind_info_offset);
+      break;
+    }
+
     USHORT* codes = (USHORT*)unwind_info;
     for (int i = 0; i < num_unwind_codes; i++) {
       new_info->unwind_codes.push_back(codes[i]);
     }
 
-    if (num_unwind_codes % 2) num_unwind_codes++; // alignment
-    unwind_info += sizeof(USHORT) * num_unwind_codes;
+    unwind_info += sizeof(USHORT) * aligned_codes;
 
     if (flags & (UNW_FLAG_EHANDLER | UNW_FLAG_UHANDLER)) {
+      if ((size_t)(unwind_info - modulebuf) + sizeof(DWORD) > image_size) {
+        WARN("UNWIND_INFO handler out of bounds at 0x%x\n", unwind_info_offset);
+        break;
+      }
       DWORD handler_offset = *((DWORD*)unwind_info);
       handler_address = module->min_address + handler_offset;
       handler_data = module->min_address + (unwind_info - modulebuf) + sizeof(DWORD);
       unwind_data->handlers.insert(handler_address);
     } else if (flags & UNW_FLAG_CHAININFO) {
       // we don't care about the chained function start/end (?)
+      if ((size_t)(unwind_info - modulebuf) + 3 * sizeof(DWORD) > image_size) {
+        WARN("UNWIND_INFO chain out of bounds at 0x%x\n", unwind_info_offset);
+        break;
+      }
       unwind_info += 2 * sizeof(DWORD);
       unwind_info_offset = *((DWORD*)unwind_info);
       continue;
@@ -298,6 +340,8 @@ UnwindInfo* WinUnwindGenerator::ReadUnwindInfo(ModuleInfo* module, unsigned char
     return new_info;
   }
 
+  unwind_data->unwind_infos[original_offset] = NULL;
+  delete new_info;
   return NULL;
 }
 
@@ -427,7 +471,7 @@ void WinUnwindGenerator::FixUnwindCodes(UnwindInfo* info) {
     i++;
 
     for (size_t j = 0; j < extra; j++) {
-      if (i > info->unwind_codes.size()) {
+      if (i >= info->unwind_codes.size()) {
         WARN("Unknown or malformed unwind code format");
         break;
       }

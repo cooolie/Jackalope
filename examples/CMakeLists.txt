@@ -20,4 +20,8 @@ if (APPLE)
   add_subdirectory(VideoToolbox)
 endif()
 
+if (WIN32)
+  add_subdirectory(mso_metafile)
+endif()
+
 
