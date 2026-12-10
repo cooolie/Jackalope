@@ -21,8 +21,6 @@ limitations under the License.
 WinUnwindData::~WinUnwindData() {
   for (auto pair : unwind_infos)
     delete pair.second;
-  for (auto info : original_function_infos)
-    delete info;
 }
 
 FunctionInfo* WinUnwindData::LookupFunctionInfoForTranslate(size_t IP) {
@@ -58,7 +56,7 @@ FunctionInfo* WinUnwindData::LookupFunctionInfoSlow(size_t IP) {
   int m, L = 0, R = (int)(original_function_infos.size() - 1);
   while (L <= R) {
     m = (L + R) / 2;
-    FunctionInfo* cur = original_function_infos[m];
+    FunctionInfo* cur = &original_function_infos[m];
     if (IP >= cur->function_end) {
       L = m + 1;
     } else if (IP < cur->function_start) {
@@ -91,6 +89,7 @@ void WinUnwindData::DoTranslate(size_t original_address, size_t translated_addre
 
   last_translated_entry = new FunctionInfo;
   *last_translated_entry = *last_lookup_translate;
+  last_translated_entry->original_entry = last_lookup_translate;
   last_translated_entry->function_start = translated_address;
   last_translated_entry->function_end = translated_address;
 }
@@ -111,44 +110,31 @@ void WinUnwindGenerator::OnModuleInstrumented(ModuleInfo* module) {
   WinUnwindData* unwind_data = new WinUnwindData;
   module->unwind_data = unwind_data;
 
-  // read the entire image
-  // TODO (ifratric) can this fail for some modules?
   size_t image_size = module->max_address - module->min_address;
+  unwind_data->image_size = image_size;
+
   auto cache_it = unwind_cache.find(module->module_name);
   if (cache_it != unwind_cache.end() && cache_it->second.image_size == image_size) {
     const CachedUnwindModule& cm = cache_it->second;
-    unwind_data->unwind_infos.reserve(cm.unwinds.size());
-    for (const auto& cu : cm.unwinds) {
-      UnwindInfo* ui = new UnwindInfo;
-      ui->version_flags = cu.version_flags;
-      ui->prolog_size = cu.prolog_size;
-      ui->frame_register = cu.frame_register;
-      ui->unwind_codes = cu.unwind_codes;
-      ui->handler = cu.handler_rva ? (module->min_address + cu.handler_rva) : 0;
-      ui->handler_data = cu.handler_data_rva ? (module->min_address + cu.handler_data_rva) : 0;
-      ui->translated_offset = 0;
-      unwind_data->unwind_infos[cu.offset] = ui;
-    }
-    for (uint32_t hrva : cm.handler_rvas) {
-      unwind_data->handlers.insert(module->min_address + hrva);
-    }
-    unwind_data->original_function_infos.reserve(cm.funcs.size());
-    for (const auto& cf : cm.funcs) {
-      FunctionInfo* fi = new FunctionInfo;
-      fi->function_start = module->min_address + cf.start_rva;
-      fi->function_end = module->min_address + cf.end_rva;
-      fi->function_info_addr = module->min_address + cf.func_info_rva;
-      auto uit = unwind_data->unwind_infos.find(cf.unwind_offset);
-      fi->unwind_info = (uit != unwind_data->unwind_infos.end()) ? uit->second : NULL;
-      unwind_data->original_function_infos.push_back(fi);
+    unwind_data->original_function_infos.resize(cm.funcs.size());
+    for (size_t i = 0; i < cm.funcs.size(); i++) {
+      const auto& cf = cm.funcs[i];
+      FunctionInfo& fi = unwind_data->original_function_infos[i];
+      fi.function_start = module->min_address + cf.start_rva;
+      fi.function_end = module->min_address + cf.end_rva;
+      fi.function_info_addr = module->min_address + cf.func_info_rva;
+      fi.unwind_info_offset = cf.unwind_offset;
+      fi.unwind_info = NULL;
+      fi.original_entry = NULL;
     }
   } else {
-    BYTE* modulebuf = (BYTE*)malloc(image_size);
-    tinyinst_.RemoteRead((void *)module->min_address, modulebuf, image_size);
+    size_t hdr_size = image_size < 4096 ? image_size : 4096;
+    std::vector<BYTE> hdr_buf(hdr_size);
+    tinyinst_.RemoteRead((void *)module->min_address, hdr_buf.data(), hdr_size);
 
     DWORD exception_table_offset;
     DWORD exception_table_size;
-    if (!GetExceptionTableOffsetAndSize((char*)modulebuf, &exception_table_offset, &exception_table_size)) {
+    if (!GetExceptionTableOffsetAndSize((char*)hdr_buf.data(), &exception_table_offset, &exception_table_size)) {
       FATAL("Error getting exception table");
     }
     if ((size_t)exception_table_offset + exception_table_size > image_size) {
@@ -158,92 +144,45 @@ void WinUnwindGenerator::OnModuleInstrumented(ModuleInfo* module) {
       FATAL("Incorrect exception table format?");
     }
 
-    DWORD* exception_table = (DWORD*)(modulebuf + exception_table_offset);
-    DWORD* exception_table_end = (DWORD*)(modulebuf + exception_table_offset + exception_table_size);
-
-    DWORD function_start;
-    DWORD function_end;
-    DWORD unwind_info_offset;
+    size_t num_entries = exception_table_size / (3 * sizeof(DWORD));
+    std::vector<DWORD> pdata(num_entries * 3);
+    if (exception_table_size > 0) {
+      tinyinst_.RemoteRead((void *)(module->min_address + exception_table_offset),
+                           pdata.data(), exception_table_size);
+    }
 
     CachedUnwindModule cm;
     cm.image_size = image_size;
-    while (exception_table < exception_table_end) {
-      uint32_t func_info_rva = (uint32_t)((BYTE *)exception_table - modulebuf);
-      size_t function_info_addr = module->min_address + func_info_rva;
+    cm.funcs.reserve(num_entries);
+    unwind_data->original_function_infos.reserve(num_entries);
 
-      function_start = *exception_table; exception_table++;
-      function_end = *exception_table; exception_table++;
-      unwind_info_offset = *exception_table; exception_table++;
+    for (size_t i = 0; i < num_entries; i++) {
+      uint32_t func_info_rva = exception_table_offset + (uint32_t)(i * 3 * sizeof(DWORD));
+      DWORD function_start = pdata[i * 3 + 0];
+      DWORD function_end = pdata[i * 3 + 1];
+      DWORD unwind_info_offset = pdata[i * 3 + 2];
 
       if (function_start >= function_end) continue;
 
-      uint32_t resolved_unwind_offset = unwind_info_offset;
-      int indirection_depth = 0;
-      while (resolved_unwind_offset & 1) {
-        uint32_t rf_rva = resolved_unwind_offset & ~1u;
-        if ((size_t)rf_rva + 3 * sizeof(DWORD) > image_size || ++indirection_depth > 16) {
-          resolved_unwind_offset = 0;
-          break;
-        }
-        resolved_unwind_offset = *((DWORD*)(modulebuf + rf_rva + 2 * sizeof(DWORD)));
-      }
-      if (!resolved_unwind_offset) continue;
+      FunctionInfo fi;
+      fi.function_start = module->min_address + function_start;
+      fi.function_end = module->min_address + function_end;
+      fi.function_info_addr = module->min_address + func_info_rva;
+      fi.unwind_info_offset = unwind_info_offset;
+      fi.unwind_info = NULL;
+      fi.original_entry = NULL;
 
-      UnwindInfo* unwind_info = ReadUnwindInfo(module, modulebuf, image_size, resolved_unwind_offset);
-      if (!unwind_info) continue;
-
-      FunctionInfo *new_info = new FunctionInfo;
-
-      new_info->function_start = module->min_address + function_start;
-      new_info->function_end = module->min_address + function_end;
-
-      new_info->function_info_addr = function_info_addr;
-
-      new_info->unwind_info = unwind_info;
-
-      unwind_data->original_function_infos.push_back(new_info);
-      cm.funcs.push_back({function_start, function_end, func_info_rva, resolved_unwind_offset});
+      unwind_data->original_function_infos.push_back(fi);
+      cm.funcs.push_back({function_start, function_end, func_info_rva, unwind_info_offset});
     }
 
-    cm.unwinds.reserve(unwind_data->unwind_infos.size());
-    for (const auto& kv : unwind_data->unwind_infos) {
-      UnwindInfo* ui = kv.second;
-      if (!ui) continue;
-      CachedUnwindInfo cu;
-      cu.offset = kv.first;
-      cu.version_flags = ui->version_flags;
-      cu.prolog_size = ui->prolog_size;
-      cu.frame_register = ui->frame_register;
-      cu.unwind_codes = ui->unwind_codes;
-      cu.handler_rva = ui->handler ? (uint32_t)(ui->handler - module->min_address) : 0;
-      cu.handler_data_rva = ui->handler_data ? (uint32_t)(ui->handler_data - module->min_address) : 0;
-      cm.unwinds.push_back(std::move(cu));
-    }
-    cm.handler_rvas.reserve(unwind_data->handlers.size());
-    for (size_t h : unwind_data->handlers) {
-      cm.handler_rvas.push_back((uint32_t)(h - module->min_address));
-    }
     unwind_cache[module->module_name] = std::move(cm);
-
-    free(modulebuf);
   }
-
-  size_t code_size_before = module->instrumented_code_allocated;
-
-  for (size_t handler : unwind_data->handlers) {
-    WriteHandler(module, handler);
-  }
-
-  for (auto pair : unwind_data->unwind_infos) {
-    if (pair.second) WriteUnwindInfo(module, pair.second);
-  }
-
-  size_t code_size_after = module->instrumented_code_allocated;
-  tinyinst_.CommitCode(module, code_size_before, (code_size_after - code_size_before));
 }
 
-UnwindInfo* WinUnwindGenerator::ReadUnwindInfo(ModuleInfo* module, unsigned char* modulebuf, size_t image_size, uint32_t unwind_info_offset) {
+UnwindInfo* WinUnwindGenerator::ReadUnwindInfoRemote(ModuleInfo* module, uint32_t unwind_info_offset) {
   WinUnwindData* unwind_data = (WinUnwindData*)module->unwind_data;
+  size_t image_size = unwind_data->image_size;
 
   auto iter = unwind_data->unwind_infos.find(unwind_info_offset);
   if (iter != unwind_data->unwind_infos.end()) {
@@ -264,74 +203,78 @@ UnwindInfo* WinUnwindGenerator::ReadUnwindInfo(ModuleInfo* module, unsigned char
         WARN("Invalid indirect RUNTIME_FUNCTION RVA 0x%x\n", unwind_info_offset);
         break;
       }
-      unwind_info_offset = *((DWORD*)(modulebuf + rf_rva + 2 * sizeof(DWORD)));
+      DWORD next_offset = 0;
+      tinyinst_.RemoteRead((void *)(module->min_address + rf_rva + 2 * sizeof(DWORD)),
+                           &next_offset, sizeof(DWORD));
+      unwind_info_offset = next_offset;
     }
     if ((unwind_info_offset & 1) || (size_t)unwind_info_offset + 4 > image_size || ++chain_depth > 32) {
       WARN("Out-of-bounds or cyclic UNWIND_INFO offset 0x%x\n", unwind_info_offset);
       break;
     }
 
-    BYTE* unwind_info = modulebuf + unwind_info_offset;
+    BYTE hdr[4];
+    tinyinst_.RemoteRead((void *)(module->min_address + unwind_info_offset), hdr, sizeof(hdr));
 
     size_t handler_address = 0;
     size_t handler_data = 0;
 
-    BYTE version_flags = *unwind_info;
+    BYTE version_flags = hdr[0];
     BYTE version = version_flags & 7;
     BYTE flags = (version_flags & 0xF8) >> 3;
     if (version > 2) {
       WARN("Unknown UNWIND_INFO version\n");
       break;
     }
-    unwind_info += 1;
 
-    BYTE prolog_size = *unwind_info;
-    unwind_info += 1;
-
-    BYTE num_unwind_codes = *unwind_info;
-    unwind_info += 1;
-
-    BYTE frame_register = *unwind_info;
-    unwind_info += 1;
+    BYTE num_unwind_codes = hdr[2];
+    BYTE frame_register = hdr[3];
 
     size_t aligned_codes = (size_t)num_unwind_codes + (num_unwind_codes & 1);
-    if ((size_t)(unwind_info - modulebuf) + sizeof(USHORT) * aligned_codes > image_size) {
-      WARN("UNWIND_INFO codes out of bounds at 0x%x\n", unwind_info_offset);
+    size_t codes_rva = (size_t)unwind_info_offset + 4;
+    size_t tail_rva = codes_rva + sizeof(USHORT) * aligned_codes;
+    size_t extra_bytes = 0;
+    if (flags & (UNW_FLAG_EHANDLER | UNW_FLAG_UHANDLER)) {
+      extra_bytes = sizeof(DWORD);
+    } else if (flags & UNW_FLAG_CHAININFO) {
+      extra_bytes = 3 * sizeof(DWORD);
+    }
+
+    if (tail_rva + extra_bytes > image_size) {
+      WARN("UNWIND_INFO out of bounds at 0x%x\n", unwind_info_offset);
       break;
     }
 
-    USHORT* codes = (USHORT*)unwind_info;
+    size_t body_size = sizeof(USHORT) * aligned_codes + extra_bytes;
+    BYTE body_stack[600];
+    std::vector<BYTE> body_heap;
+    BYTE* body = body_stack;
+    if (body_size > sizeof(body_stack)) {
+      body_heap.resize(body_size);
+      body = body_heap.data();
+    }
+    if (body_size > 0) {
+      tinyinst_.RemoteRead((void *)(module->min_address + codes_rva), body, body_size);
+    }
+
+    USHORT* codes = (USHORT*)body;
     for (int i = 0; i < num_unwind_codes; i++) {
       new_info->unwind_codes.push_back(codes[i]);
     }
 
-    unwind_info += sizeof(USHORT) * aligned_codes;
-
+    BYTE* tail = body + sizeof(USHORT) * aligned_codes;
     if (flags & (UNW_FLAG_EHANDLER | UNW_FLAG_UHANDLER)) {
-      if ((size_t)(unwind_info - modulebuf) + sizeof(DWORD) > image_size) {
-        WARN("UNWIND_INFO handler out of bounds at 0x%x\n", unwind_info_offset);
-        break;
-      }
-      DWORD handler_offset = *((DWORD*)unwind_info);
+      DWORD handler_offset = *((DWORD*)tail);
       handler_address = module->min_address + handler_offset;
-      handler_data = module->min_address + (unwind_info - modulebuf) + sizeof(DWORD);
+      handler_data = module->min_address + tail_rva + sizeof(DWORD);
       unwind_data->handlers.insert(handler_address);
     } else if (flags & UNW_FLAG_CHAININFO) {
-      // we don't care about the chained function start/end (?)
-      if ((size_t)(unwind_info - modulebuf) + 3 * sizeof(DWORD) > image_size) {
-        WARN("UNWIND_INFO chain out of bounds at 0x%x\n", unwind_info_offset);
-        break;
-      }
-      unwind_info += 2 * sizeof(DWORD);
-      unwind_info_offset = *((DWORD*)unwind_info);
+      unwind_info_offset = *((DWORD*)(tail + 2 * sizeof(DWORD)));
       continue;
     }
 
-    // printf("version: %x, frame_register: %x\n", version_flags, frame_register);
-
     new_info->version_flags = version_flags;
     new_info->frame_register = frame_register;
-
     new_info->handler = handler_address;
     new_info->handler_data = handler_data;
 
@@ -607,6 +550,21 @@ size_t WinUnwindGenerator::MaybeRedirectExecution(ModuleInfo* module, size_t IP)
 
   size_t function_table_old_offset = unwind_data->function_table.offset;
   for (auto iter = unwind_data->translated_infos.begin(); iter != unwind_data->translated_infos.end(); iter++) {
+    UnwindInfo* ui = iter->unwind_info;
+    if (!ui) {
+      ui = ReadUnwindInfoRemote(module, iter->unwind_info_offset);
+      iter->unwind_info = ui;
+      if (iter->original_entry) {
+        iter->original_entry->unwind_info = ui;
+      }
+    }
+    if (!ui) continue;
+    if (ui->translated_offset == 0) {
+      if (ui->handler) {
+        WriteHandler(module, ui->handler);
+      }
+      WriteUnwindInfo(module, ui);
+    }
     WriteFunctionInfo(module, &(*iter), &unwind_data->function_table);
   }
   size_t function_table_new_offset = unwind_data->function_table.offset;
@@ -729,7 +687,13 @@ bool WinUnwindGenerator::HandleBreakpoint(ModuleInfo* module, void* address) {
       // size_t fixed_handler_data;
       // tinyinst_.RemoteRead(dispatcher_context.HandlerData, &fixed_handler_data, sizeof(fixed_handler_data));
       // dispatcher_context.HandlerData = (PVOID)fixed_handler_data;
-      dispatcher_context.HandlerData = (PVOID)original_function_info->unwind_info->handler_data;
+      if (!original_function_info->unwind_info) {
+        original_function_info->unwind_info =
+            ReadUnwindInfoRemote(module, original_function_info->unwind_info_offset);
+      }
+      dispatcher_context.HandlerData = original_function_info->unwind_info
+          ? (PVOID)original_function_info->unwind_info->handler_data
+          : NULL;
 
       // seems unecessary for now
       // dispatcher_context.LanguageHandler = (PEXCEPTION_ROUTINE)handler_iter->second;

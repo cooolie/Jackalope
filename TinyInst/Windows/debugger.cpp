@@ -1204,23 +1204,32 @@ bool Debugger::IndexSingleExternalModuleIAT(
   if (*((DWORD *)pe) != 0x00004550) return true;
   WORD num_sections = *((WORD *)(pe + 6));
   WORD opt_hdr_size = *((WORD *)(pe + 20));
+  WORD characteristics = *((WORD *)(pe + 22));
+  bool is_main_exe = (characteristics & IMAGE_FILE_DLL) == 0;
   size_t sec_table_off = pe_offset + 0x18 + opt_hdr_size;
   if (sec_table_off + (size_t)num_sections * 40 > hdr_read) return true;
   for (WORD s = 0; s < num_sections; s++) {
     unsigned char *sec = headers + sec_table_off + (size_t)s * 40;
-    if (memcmp(sec, ".didat", 6) == 0 && (sec[6] == '\0' || sec[6] == 'a')) {
+    bool is_didat = (memcmp(sec, ".didat", 6) == 0 && (sec[6] == '\0' || sec[6] == 'a'));
+    DWORD sec_chars = *((DWORD *)(sec + 36));
+    bool is_exe_writable_data =
+        is_main_exe &&
+        ((sec_chars & IMAGE_SCN_MEM_WRITE) != 0) &&
+        ((sec_chars & IMAGE_SCN_MEM_EXECUTE) == 0);
+    if (is_didat || is_exe_writable_data) {
       DWORD virt_size = *((DWORD *)(sec + 8));
       DWORD virt_addr = *((DWORD *)(sec + 12));
-      if (virt_addr != 0 && virt_size >= (DWORD)child_ptr_size && virt_size <= 256 * 1024) {
-        size_t didat_va = mod_base + virt_addr;
-        if (ext_delay_ranges) {
-          ext_delay_ranges->push_back({didat_va, (size_t)virt_size});
+      DWORD max_scan = is_didat ? (256 * 1024) : (4 * 1024 * 1024);
+      if (virt_addr != 0 && virt_size >= (DWORD)child_ptr_size && virt_size <= max_scan) {
+        size_t sec_va = mod_base + virt_addr;
+        if (ext_delay_ranges && (is_didat || virt_size <= 256 * 1024)) {
+          ext_delay_ranges->push_back({sec_va, (size_t)virt_size});
         }
         iat_data.resize(virt_size);
-        SIZE_T didat_read = 0;
-        if (ReadProcessMemory(child_handle, (LPCVOID)didat_va, iat_data.data(), virt_size, &didat_read) &&
-            didat_read >= child_ptr_size) {
-          scan_buf(didat_va, iat_data.data(), didat_read);
+        SIZE_T sec_read = 0;
+        if (ReadProcessMemory(child_handle, (LPCVOID)sec_va, iat_data.data(), virt_size, &sec_read) &&
+            sec_read >= child_ptr_size) {
+          scan_buf(sec_va, iat_data.data(), sec_read);
         }
       }
     }

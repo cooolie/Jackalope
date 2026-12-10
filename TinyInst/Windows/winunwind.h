@@ -47,6 +47,11 @@ struct FunctionInfo {
 
 	// address of this function info in the original code
 	size_t function_info_addr;
+
+	// raw RVA from .pdata for lazy UnwindInfo parsing
+	uint32_t unwind_info_offset;
+	// back-pointer to original_function_infos entry (for translated copies)
+	FunctionInfo* original_entry;
 };
 
 struct FunctionTable {
@@ -60,18 +65,20 @@ struct FunctionTable {
 
 class WinUnwindData : public UnwindData {
 public:
-	WinUnwindData() : table_registered(false),
+	WinUnwindData() : image_size(0), table_registered(false),
 		register_breakpoint(0), register_continue_IP(0),
 		last_lookup_translate(NULL), last_lookup_other(NULL),
 	  last_translated_entry(NULL) {}
 
 	~WinUnwindData();
 
+	size_t image_size;
+
 	// maps from offset (in the original code) to UnwindInfo
 	// presumably a single UnwindInfo can be referenced from
 	// multtiple FunctionInfo structures
 	std::unordered_map<uint32_t, UnwindInfo *> unwind_infos;
-	std::vector<FunctionInfo *> original_function_infos;
+	std::vector<FunctionInfo> original_function_infos;
 	std::set<size_t> handlers;
 
 	bool table_registered;
@@ -146,7 +153,7 @@ public:
 	bool Is64BitOnly() override { return true; }
 
 protected:
-	UnwindInfo* ReadUnwindInfo(ModuleInfo* module, unsigned char* modulebuf, size_t image_size, uint32_t unwind_info_offset);
+	UnwindInfo* ReadUnwindInfoRemote(ModuleInfo* module, uint32_t unwind_info_offset);
 
 	int GetExceptionTableOffsetAndSize(char* data, DWORD* offset, DWORD* size);
 
@@ -162,15 +169,6 @@ protected:
 
 	size_t RtlAddFunctionTable_addr;
 
-	struct CachedUnwindInfo {
-		uint32_t offset;
-		BYTE version_flags;
-		BYTE prolog_size;
-		BYTE frame_register;
-		std::vector<USHORT> unwind_codes;
-		uint32_t handler_rva;
-		uint32_t handler_data_rva;
-	};
 	struct CachedFuncInfo {
 		uint32_t start_rva;
 		uint32_t end_rva;
@@ -179,9 +177,7 @@ protected:
 	};
 	struct CachedUnwindModule {
 		size_t image_size = 0;
-		std::vector<CachedUnwindInfo> unwinds;
 		std::vector<CachedFuncInfo> funcs;
-		std::vector<uint32_t> handler_rvas;
 	};
 	std::unordered_map<std::string, CachedUnwindModule> unwind_cache;
 };
