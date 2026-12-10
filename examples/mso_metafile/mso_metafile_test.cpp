@@ -210,7 +210,25 @@ static void exercise_mso_blip(void *pib, int bt) {
     out_stm->Seek(zero, STREAM_SEEK_SET, nullptr);
     reinterpret_cast<FnExport>(vt[17])(pib, out_stm, 6, 0, nullptr);
     out_stm->Seek(zero, STREAM_SEEK_SET, nullptr);
-    reinterpret_cast<FnSave>(vt[19])(pib, out_stm, bt, nullptr);
+    if (reinterpret_cast<FnSave>(vt[19])(pib, out_stm, bt, nullptr)) {
+      // Feed MSO.dll's own zlib-compressed OfficeArtBlip stream back into MsoFLoadBlip
+      // to exercise MSO.dll's compressed MHeader + inflate decompression path.
+      out_stm->Seek(zero, STREAM_SEEK_SET, nullptr);
+      void *pib_z = nullptr;
+      if (g_fload_blip(bt, &pib_z, out_stm, nullptr) && pib_z) {
+        auto **vt_z = *reinterpret_cast<void ***>(pib_z);
+        if (bt == 2) {
+          using FnHemfZ = HENHMETAFILE(__cdecl *)(void *, HDC, const wchar_t *, void *);
+          HENHMETAFILE h = reinterpret_cast<FnHemfZ>(vt_z[25])(pib_z, nullptr, nullptr, nullptr);
+          if (h) DeleteEnhMetaFile(h);
+        } else {
+          using FnHmfZ = HMETAFILE(__cdecl *)(void *, const wchar_t *, unsigned long, void *);
+          HMETAFILE h = reinterpret_cast<FnHmfZ>(vt_z[24])(pib_z, nullptr, 0, nullptr);
+          if (h) DeleteMetaFile(h);
+        }
+        static_cast<IUnknown *>(pib_z)->Release();
+      }
+    }
     out_stm->Release();
   }
 
@@ -277,6 +295,50 @@ static void fuzz_via_istream(const uint8_t *data, uint32_t size, int bt) {
     void *pib = nullptr;
     if (g_fload_blip(bt, &pib, stm, nullptr) && pib) {
       exercise_mso_blip(pib, bt);
+      static_cast<IUnknown *>(pib)->Release();
+    }
+  } catch (...) {
+  }
+  stm->Release();
+}
+
+// Feed raw fuzz bytes directly as an MS-ODRAW blip stream (with optional 8B FBH)
+// to exercise MsoFLoadBlip / MetafileBlip::FLoadMHeader malformed-header & zlib error paths.
+static void fuzz_raw_msodraw_stream(const uint8_t *data, uint32_t size) {
+  if (!data || size < 16 || size > MAX_SAMPLE_SIZE) return;
+  // Pass raw buffer directly when it already looks like an FBH (0xF01A / 0xF01B)
+  // or wrap with a minimal 8-byte FBH so MSO.dll parses fuzzed UID + MetafileHeader + zlib bytes.
+  uint16_t rec_type_at_2 = 0;
+  memcpy(&rec_type_at_2, data + 2, 2);
+  bool has_fbh = (rec_type_at_2 == 0xF01Au || rec_type_at_2 == 0xF01Bu);
+
+  if (has_fbh) {
+    int bt = (rec_type_at_2 == 0xF01Au) ? 2 : 3;
+    IStream *stm = SHCreateMemStream(data, size);
+    if (!stm) return;
+    try {
+      void *pib = nullptr;
+      if (g_fload_blip(bt, &pib, stm, nullptr) && pib) {
+        static_cast<IUnknown *>(pib)->Release();
+      }
+    } catch (...) {
+    }
+    stm->Release();
+    return;
+  }
+
+  // Wrap raw fuzzed bytes behind an 8-byte EMF FBH (so bytes[0..49] fuzz UID + MetafileHeader + compression byte)
+  const uint16_t ver_inst = static_cast<uint16_t>(0x3D4u << 4);
+  const uint16_t rec_type = 0xF01Au;
+  memcpy(g_stream_buf + 0, &ver_inst, 2);
+  memcpy(g_stream_buf + 2, &rec_type, 2);
+  memcpy(g_stream_buf + 4, &size, 4);
+  memcpy(g_stream_buf + 8, data, size);
+  IStream *stm = SHCreateMemStream(g_stream_buf, 8u + size);
+  if (!stm) return;
+  try {
+    void *pib = nullptr;
+    if (g_fload_blip(2, &pib, stm, nullptr) && pib) {
       static_cast<IUnknown *>(pib)->Release();
     }
   } catch (...) {
@@ -359,6 +421,7 @@ extern "C" __declspec(dllexport) void fuzz(char *name) {
     if (hmf != nullptr || is_placeable_wmf) {
       fuzz_via_istream(wmf_ptr, wmf_size, 3); // msoblipWMF
     }
+    fuzz_raw_msodraw_stream(g_sample_buf, sample_size);
   }
 
   // Optionally also exercise file-path API (MsoPibFromWzOptions) in -f or -m mode
