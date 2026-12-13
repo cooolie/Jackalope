@@ -10,6 +10,7 @@ if (WIN32)
     gdi32
     gdiplus
     ole32
+    psapi
     shlwapi
   )
 
