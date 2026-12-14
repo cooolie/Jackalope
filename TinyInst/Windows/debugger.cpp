@@ -2233,11 +2233,12 @@ DebuggerStatus Debugger::FastLoopWait(uint32_t timeout) {
         if (ev_ret != DEBUGGER_CONTINUE) {
           return ev_ret;
         }
-        if (!alive) {
-          return DEBUGGER_PROCESS_EXIT;
-        }
         ContinueDebugEvent(DebugEv->dwProcessId, DebugEv->dwThreadId, dbg_continue_status);
         dbg_continue_needed = false;
+        if (!alive) {
+          CleanupProcessHandles();
+          return DEBUGGER_PROCESS_EXIT;
+        }
         spins = 0;
       }
       continue;
@@ -2256,15 +2257,19 @@ DebuggerStatus Debugger::FastLoopWait(uint32_t timeout) {
       if (ev_ret != DEBUGGER_CONTINUE) {
         return ev_ret;
       }
-      if (!alive) {
-        return DEBUGGER_PROCESS_EXIT;
-      }
       ContinueDebugEvent(DebugEv->dwProcessId, DebugEv->dwThreadId, dbg_continue_status);
       dbg_continue_needed = false;
+      if (!alive) {
+        CleanupProcessHandles();
+        return DEBUGGER_PROCESS_EXIT;
+      }
       spins = 0;
       continue;
     }
 
+  }
+  if (!killing) {
+    CleanupProcessHandles();
   }
   return DEBUGGER_PROCESS_EXIT;
 }
@@ -2660,6 +2665,9 @@ DebuggerStatus Debugger::DebugLoop(uint32_t timeout, bool killing)
       dbg_continue_status);
   }
 
+  if (!killing) {
+    CleanupProcessHandles();
+  }
   return DEBUGGER_PROCESS_EXIT;
 }
 
@@ -2834,6 +2842,26 @@ void Debugger::GetProcessPlatform() {
   }
 }
 
+void Debugger::CleanupProcessHandles() {
+  if (child_handle) {
+    CloseHandle(child_handle);
+    child_handle = NULL;
+  }
+  if (child_thread_handle) {
+    CloseHandle(child_thread_handle);
+    child_thread_handle = NULL;
+  }
+  ClearThreadHandles();
+  CleanupFastLoop();
+  if (job_handle) {
+    CloseHandle(job_handle);
+    job_handle = NULL;
+  }
+  have_thread_context = false;
+  have_full_context = false;
+  DeleteBreakpoints();
+}
+
 // kills the target process
 // (if not dead already)
 DebuggerStatus Debugger::Kill() {
@@ -2846,21 +2874,7 @@ DebuggerStatus Debugger::Kill() {
     FATAL("Error killing target process\n");
   }
 
-  CloseHandle(child_handle);
-  CloseHandle(child_thread_handle);
-  ClearThreadHandles();
-  CleanupFastLoop();
-  if (job_handle) {
-    CloseHandle(job_handle);
-    job_handle = NULL;
-  }
-
-  child_handle = NULL;
-  child_thread_handle = NULL;
-  have_thread_context = false;
-
-  // delete any breakpoints that weren't hit
-  DeleteBreakpoints();
+  CleanupProcessHandles();
 
   return dbg_last_status;
 }

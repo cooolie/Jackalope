@@ -274,6 +274,7 @@ private:
   DebuggerStatus ProcessDebugEvent(LPDEBUG_EVENT DebugEv, bool killing, bool *alive);
   bool InitFastLoop();
   void CleanupFastLoop();
+  void CleanupProcessHandles();
   DebuggerStatus FastLoopWait(uint32_t timeout);
   void CreateException(EXCEPTION_RECORD *win_exception_record,
                        Exception *exception);
