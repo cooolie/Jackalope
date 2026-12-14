@@ -1,0 +1,29 @@
+From: organizer@example.com
+To: attendee@example.com
+Subject: Meeting Invite
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="cal_01"
+
+--cal_01
+Content-Type: text/plain; charset="utf-8"
+
+Meeting at 10:00 UTC.
+--cal_01
+Content-Type: text/calendar; charset="utf-8"; method=REQUEST
+Content-Transfer-Encoding: 7bit
+
+BEGIN:VCALENDAR
+METHOD:REQUEST
+PRODID:-//Test//Calendar//EN
+VERSION:2.0
+BEGIN:VTIMsion: 10
+	=?iso-2022-jp?B?l+NPTFLJQ+LNS01OvFdJpw==?=
+Content-Transfer-Encoding: x-uuencode
+Content-Type: text/plain; charset="us-ascii"; format=flowed; delsq
+Contànt-Type: text/calendar; methoèº/QUEST
+Content-Transfer-Encoding: 8bit
+Content-Type: text/calendar; methoèº/QUEST
+
+parameter exercise
+--bnd_sHG4hpDwzu
+Content-Base: mailto:%E2%82%ACAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAò<åëÁbYƒ»Ó@Öa™š2>

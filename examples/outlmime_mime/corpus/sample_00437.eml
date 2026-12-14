@@ -1,0 +1,11 @@
+From: a@example.test
+To: b@example.test
+Subject: AppleDouble
+MIME-Version: 1.0
+Content-Type: multipart/appledouble; boundary="ad_bnd"
+
+--ad_bnd
+Content-Type: application/applefile; name="macdoc.txt"
+Content-Transfer-Encoding: base64
+
+AAUWBwACAAAAAAAAAAAAAAAAAAAAAAAAAAMAAAA„„„„BBBAAMAAAA„„„„BBBAAMAAAA„„„„BBBAAMAAAA„„„„BBBAAMAAAA„„„„BBBAAMAAAA„„„„BBBAAMAAAA„„„„BBBAAMAAAA„„„„BBBAAMAAAA„„„„BBBAAMAAAA„„„„BBBAAMAAAA„„„„BBBAAMAAAA„„„„BBBAAMAAAA„„„„BBBAAMAAAA„„„„BBBAAMAAAA„„„„BBBAAMAAAA„„„„BBBAAMAAAA„„„„BBBAAMAAAA„„„„BBBAAMAAAA„„„„BBBAAMAAAA„„„„BBBAAMAAAA„„„„BBBAAMAAAA„„„„BBBAAMAAAA„„„„BBBAAMAAAA„„„„BBBAAMAAAA„„„„BBBAAMAAAA„„„„BBBAAMAAAA„„„„BBBAAMAAAA„„„„BBBAAMAAAA„„„„BBBAAMAAAA„„„„BBBAAMAAAA„„„„BBBAAMAAAA„„„„BBBAAMAAAA„„„„BBBAAMAAAA„„„„BBBAAMAAAA„„„„BBBAAMAAAA„„„„BBBAAMAAAA„„„„BBBAAMAAAA„„„„BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB--éy±	eÙ;1u«í[s“Š*Ôã„nr'”ãl;Ÿ´kÌñxúJ5OxœZ7ÿŠÝÊ1‘sÞæƒ“|¯K_÷XC¡*Øí´øÀ”¤'Õ|Ž×s´;-;},¯ín–Ü5‰IîZ×¹øŸåk9À•[j³X»³ï‹÷ÙÊô¡ê×)øåú™ªì°áÈ&pAvÚj¸â[’‹¼EUÃ”)‰q

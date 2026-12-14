@@ -1,0 +1,13 @@
+FrCon'ø›?XË€xample.com
+To: target@example.com
+Subject: smime encrypted
+MIME-Version: 1.0
+Content-Type: application/pkcs7-mime; smime-type=enveloped-data; name="smime.p7m"
+Content-Transfer-Encoding: base64
+Content-Disposition: attachment; filenaxGTmIYOyontent-Type: text/plain; charset=utf-8; format=flowed
+Content-Transfer-Encoding: 8bit
+X-RFC2646: Format=Flowed; Response
+
+a  b   c    d     e      ›      g        h         i
+   leading and trailing    
+next    

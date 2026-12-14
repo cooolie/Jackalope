@@ -1,7 +1,7 @@
 param(
   [int]$Workers = 2,
-  [string]$InDir = "R:\acexbe_smoke\out_fast\samples",
-  [string]$WorkRoot = "R:\acexbe_mp",
+  [string]$InDir = (Join-Path $PSScriptRoot "corpus"),
+  [string]$WorkRoot = (Join-Path $env:TEMP "acexbe_mp"),
   [int]$Port = 12345,
   [int]$TimeoutMs = 3000,
   [int]$InitTimeoutMs = 90000,
@@ -12,8 +12,9 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$fuzzer = "f:\antigravity\Jackalope\build\examples\acexbe_dbf\Release\fuzzer_xbase.exe"
-$harness = "f:\antigravity\Jackalope\build\examples\acexbe_dbf\Release\acexbe_dbf_harness.exe"
+$repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
+$fuzzer = Join-Path $repoRoot "build\examples\acexbe_dbf\Release\fuzzer_xbase.exe"
+$harness = Join-Path $repoRoot "build\examples\acexbe_dbf\Release\acexbe_dbf_harness.exe"
 
 if (-not (Test-Path $fuzzer)) { throw "Missing $fuzzer" }
 if (-not (Test-Path $harness)) { throw "Missing $harness" }

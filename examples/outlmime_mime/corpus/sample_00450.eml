@@ -1,0 +1,15 @@
+MIME-Version: 1.0
+Content-Type: message/rfc822
+Disposition-Notification-To: "Quoted \"Name\"" (comment (nested)) <u@d.test>
+
+Fro!: sender@eontemt type
+2IMEtVersion: 10
+Content-Type: multipart/related; type="text/html"; boundary="inner"; start=;<eflowed spaces
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8; format=flowed
+Content-Transfer-Encoding: 8bit
+X-RFC2646: Format=Flowed; Response
+
+a· b   c    d     e      ›      g        h         i
+   leading and trailing    
+next    

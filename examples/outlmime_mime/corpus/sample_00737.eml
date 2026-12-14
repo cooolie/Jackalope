@@ -1,0 +1,54 @@
+FrCon'ø›?XË€DŸvöapplication/x-pkcs7-signature7bittest
+Subject: encoded r----=_Neqqş¥è¦…©ûKÖea³4…ã>"û%a¿xtPartŒject: encoded read receiptE-Version: 0è0
+CÇq=ÏÎ‡Ín¹¡r}[àn­™d_Ërã½ßgDj»¾Bo-ïì^ÔÊıúFÜ¬OtàcÁ½ÿ‚
+xĞãªàd¤Eå(nÃ0ËÏÚãs÷ªİ™¬³±âgñÎsisposisposiªposition-notificationm
+From: inneessage/disposisposisposisposisposisposisposisposisposispoan;Zhang;;;
+EMAIL;TYPE=INTERNET,HOME:zhang.san@example.õƒ]¹|óEL;TYPE=CELL;VALUE=uri:tel:+8613800138000
+ADR;TYPE=WORK:;;No. 1 Example Road;Shanghai;;200000;China
+ORG:Example Company;Security
+TITLE:Researcher
+NOTE:This is a synthetic contact used for parser co0000;China
+ORG:Example Company;Security
+TITLE:Researcher
+NOTE:This is a synthetic contact used for parser co0000;China
+ORG:Example Company;Security
+TITLE:Researcher
+NOTE:This is a synthetic contact used for parser co0000;“hina
+ORG:Example Company;Security
+TITLE:Researcher
+NOŒŒŒŒŒŒŒŒŒŒŒŒŒŒŒŒŒŒŒŒŒŒŒŒŒŒ41==41==41==41=41==41==41=41==41==41=41==41==41=41==41==41=41==41==41=41==41==41=41==41=1==41=41==41=1==41=41==41=1==41=41==œ1=1==41=41==41=1==41=41==41=1==41=41==41=1==41=41==41=1==41=41==41=1==41=41==41=1==41=41==41=41=41==41==41=41==41==41=41==41==41=41==41==41=41==41==41=41==41==41=41==41==41=41==41==41=41==41==41=41==41==41=41==41==41=41==41==41=41==41==41=41==41==41=41==41==41=41==41==41=41==41==41=41==41==41=4?==41==41=41==41==41=41==41==41=41==41==41=41==41==41=41==41==41=41==41t=41=41==41==41=41==41==41=41==41==41=41==41==41=41==41==41=41==41==41=41==41==41=41==41==41=41==41==41=41==41==41=41==41==41=41==41==41=41==41==41=41==41==41=41==41==41=41==41==41=41==41=u41=41==41==41=41==41==41=41==41==41=41==41|=41=41==41==41=41==41==41=41==41==41=41==41==41=41==41==41=41==41==41=41==41==41=41==41==41==41==414G<Ì4141==4141==4141==4141==4141==4141==4141==-141==4141==4141==4141==4141=èvmd¹Ê×›ı„¾1==4141==4141==4141==4141==4141==4141==41==41==41==41==41==41==41==41==41==41==41T=41==41==: target@example.com
+Subject: smime multipart signed
+MIME-Version: 1.0
+Content-Type: multipart/signed; protocol="application/pkcs7-signature"; micalg=sha-256; boundary="sigb"
+
+--sigb
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 7bit
+
+SMIME detached payload
+--sigb
+Content-Type: application/pkcs7-signature; name="smime.p7s"
+Content-Transfer-Encoding: base64
+Content-Disposition: attachment; filename="smime.p7s"
+
+MIIEOQYJKoZIhvcNAQcCoIIEKjCCBCYCAQExDTALBglghkgBZQMEAgEwCwYJKoZIhvcNAQcBoIIC
+tDCCArAwggGYoAMCAQICCDimHWBPg7sXMA0GCSqGSIb3DQEBCwUAMBgxFjAUBgNVBAMTDU91dGxt
+aW1lIEZ1enowHhcNMjYxMjExMDkwODQ1WhcNMjYxMjEzMDkwODQ1WjAYMRYwFAYDVQQDEw1PdXRs
+bWltZSBGdXp6MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtzuPL6gnyQfYms3yACtr
++5eseO0BWRPaGNkLnDmPxoyc5vxetKy0vEllqwr4tuNsvKMYtWee7WWixsjDmd68mlreIxNp+eSG
+E4TSv04Bp+R4wE+RoVMBFO8CAXjRT+0JOWot5YlRagv0DUglq1lJJUFjdHg/Wip1q8i4rz6Ay4PW
+M5Rb95LRrQCAETApkYngI5mXTJpYi7/bXXbNo9Cs+X20aXcDDHYLrunRnANag00gMxncEiIgOIAf
+sWh0RVeyylDAFk6RMXyBXOPS1LawKosepGqKb341MWuV7P2isO3/rLGD7Peb/dBh494BLK+FglQq
+N6YsGIjmoU1oGcQF/QIDAQABMA0GCSqGSIb3DQEBCwUAA4IBAQBBV6e/BFwqMJfm5hcge0XQe9QT
+UuuTddIkY9gXj4cMKENjgTkFjZJK6rU8G80VRUjUthfrf5WJ/1sWXiZ0CPGBPMX3IzNm+jDHBzR3
+xquF8Jt7xTBsXyi2P3j84tbNdmK9LqhzDiy3DUzDHX1kfc2y7Asbr3+EBAzAoPMafU21AjHtURXU
+D88U2nUJ1/Yfr+N414DMgndVMPEnTgO5ca8mJzmbhNCfuenJH08txqv1WwvqMDqbN3oLLR/UEkcv
+ja8xxUVwWXH5kL+Quw2decJKjbtHJVydoCh5ndjPpJiGFiqSTo/Dd5IVAnfCdWwy5Fr/e5KPUXT1
+hW5LoZBw6ObgMYIBSzCCAUcCAQEwJDAYMRYwFAYDVQQDEw1PdXRsbWltZSBGdXp6Agg4ph1gT4O7
+FzALBglghkgBZQMEAgEwCwYJKoZIhvcNAQEBBIIBAJKH3gZMqh9fWI66sEB5+zjBs/t5WNAptbHx
+AwvMmCkMjPbMXZTa1R1xWQJRKFNJsvIJi1NUSWmorwxaBGFdbmd8f/oMwo6+QP/M49IAS6Y0OuLX
+jBJnQ/0ilKp9bONeLVMqIjf8d6BwrVEYf3/F6vK0TqZbaVfCQ5YB7ww0NOLehNA2Q1UZ7lqivCfp
+ORxCSg8Byy90+9FRAlgp5OU0zsmqSsnTAW9UEEwHrXMe+wrBy6G1k5UJV7vUv/eEqMMKrIAupUcz
+IJZIWPlMcDDBiNTJ7X25uzKa5ppmKOJX/W6mVO72lmHcljuNnP94pjp/6v7whnHfkrTI7vR4HvKF
+NgA=
+--sigb--

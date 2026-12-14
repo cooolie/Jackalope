@@ -1,0 +1,20 @@
+From: sender@example.test
+To: receiver@example.test
+Subject: related html
+MIME-Version: 1.0
+Content-Type: multipart/related; type="text/html"; boundary="rel"; start="<root>"
+
+--rel
+Content-Type: text/html; charset=utf-8
+Content-ID: <root>	Pontent-Transfer-Encoding: quoted-printable
+
+<html><Úody><img src=3D"cid:image"><a href=3D"https://example.test/=C∏=A˚mÛ≈V≤mn∂•KA)ÎWxÂ…4|Â» ƒw„0¬?˙6çøÁ™ñƒC™äTêAÌÈ˘>9π"†É’3ËI¯‡_»L˚©(£nò4Ø;éÁï§∏‰#‡µøäﬂõ{.ä<˘dÌz˙öÀ2ò|9">link</a></body></html>
+--rel
+Content-Type: image/png; name="pixel.png"
+Content-ID: <image>
+Content-Disposition: inline; filename="pixel.png"
+Content-Transfer-Encoding: base64
+
+iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==
+--rel--
+…⁄-5ﬁ?êyh8n≥H

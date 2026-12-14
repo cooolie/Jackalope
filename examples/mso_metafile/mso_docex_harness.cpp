@@ -38,6 +38,7 @@ static FnDocExReuse  g_docex_reuse  = nullptr;
 static void *g_pex = nullptr;
 static wchar_t g_out_path[MAX_PATH] = {};
 static wchar_t g_tmp_dir[MAX_PATH] = {};
+static wchar_t g_custom_tmp_dir[MAX_PATH] = {};
 static uint32_t g_pages_since_reuse = 0;
 static uint32_t g_consec_errors = 0;
 static unsigned long g_doc_fmt = 1;     // 1 = PDF, 2 = XPS
@@ -278,6 +279,14 @@ static bool parse_fuzz_arg(std::string &out_arg, bool &out_is_shm) {
       g_alternate_fmt = false;
     } else if (_wcsicmp(argv[i], L"/fmt:both") == 0) {
       g_alternate_fmt = true;
+    } else if (_wcsnicmp(argv[i], L"/tmpdir:", 8) == 0 && argv[i][8] != L'\0') {
+      wcsncpy(g_custom_tmp_dir, argv[i] + 8, MAX_PATH - 2);
+      g_custom_tmp_dir[MAX_PATH - 2] = L'\0';
+      size_t n = wcslen(g_custom_tmp_dir);
+      if (n > 0 && g_custom_tmp_dir[n - 1] != L'\\' && g_custom_tmp_dir[n - 1] != L'/') {
+        g_custom_tmp_dir[n] = L'\\';
+        g_custom_tmp_dir[n + 1] = L'\0';
+      }
     } else if (wcsncmp(argv[i], L"/shm:", 5) == 0) {
       out_arg = wide_to_utf8(argv[i] + 5);
       out_is_shm = true;
@@ -327,11 +336,16 @@ static DWORD WINAPI HarnessThread(LPVOID) {
   g_docex_reuse = reinterpret_cast<FnDocExReuse>(
       GetProcAddress(hmso, reinterpret_cast<LPCSTR>(ORD_DOCEX_REUSE)));
 
-  GetTempPathW(MAX_PATH, g_tmp_dir);
-
   std::string fuzz_arg;
   if (!parse_fuzz_arg(fuzz_arg, g_use_shared_memory)) {
     TerminateProcess(GetCurrentProcess(), 4);
+  }
+
+  if (g_custom_tmp_dir[0]) {
+    wcsncpy(g_tmp_dir, g_custom_tmp_dir, MAX_PATH - 1);
+    g_tmp_dir[MAX_PATH - 1] = L'\0';
+  } else {
+    GetTempPathW(MAX_PATH, g_tmp_dir);
   }
 
   if (!reset_docex_doc()) {

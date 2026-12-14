@@ -1,0 +1,15 @@
+From: pZÈX(ÎVÀé$¸ÿ!šA’ÿYU2ŠÇÂš^Í„¯Îùàù(€Y©‰íz;J)¸.tİ$Â6t‘¹s¬ËŸîcòÇ&dùøHdân³„5~tœ¸G£_12 Dec 2026 10:06:00 +0800
+Message-ID: <report-encoded@example.test>
+MIME-Version: 1.0
+Content-Type: multipart/report; report-type=disposition-notification; boundary="mdn2"Content-Disposition:e: text/plain; charset=us-ascii
+
+Encoded receipt identifiers follow.
+--mdn2
+Content-Type: message/disposition-notification
+Content-Transfer-Encoding: 7bit
+
+Rporting-UA: synthetic.example.test
+Final-Recipient: rfc822; receiver@example.test
+Original-Message-ID: <×~!QUJDREVGR0g=@example.test>
+base64ition: manual-action/MDN-sent-manually; displayed
+--mdn2--

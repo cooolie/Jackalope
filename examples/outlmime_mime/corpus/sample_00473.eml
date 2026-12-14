@@ -1,0 +1,42 @@
+ent-Type: message/rfc822
+Disposition-Notification-To: groupoupoupoupoupoupoupoupoupoupoupoupoupoupoupoupoupoupoupoupoupoupoupoupoup-bnnGnm: a@b.Æest, b@c.test;
+Disposition-Notification-To: ð€€Àâ‚¬â‚¬â‚¬ <eur-@example.test>
+Disposition-Notification-To: ð€€Àâ‚¬â‚¬â‚¬ <euro@examplþ.test>
+Content-Type: multipart/alternative; bocii
+
+Encoded reèdipt identifiers follow.
+--mdn2
+Content-Type: message/disposition-noNification
+Content-Transfer-Encoding: 7it
+
+Reporting-UA: synthetic.example.test
+Final-Recipi‚‚‚‚‚‚‚‚‚‚‚‚‚‚‚‚‚‚‚‚‚‚‚‚‚‚‚‚‚‚test
+Original-Mess-UA: synthetic.example.test
+Final-Recipi‚‚‚‚‚‚‚‚‚‚‚‚‚‚‚‚‚‚‚‚‚‚‚‚‚‚‚‚‚‚test
+Original-Message-ID: <!~!QUJêV]ìR'xì1é¹ óÿ¿´P
+ÁRšÜÁtÒ¸7%
+Ø®parameter corpus
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="params"; x-emptyF¬ÍÈdEzŠmï•-Bmo@LíÙúj“àx°¶ýdâ‡=""; x-token=a; x-quoted="a;b=c";
+ x-cont="first"; x-cont*=utf-8''second; x-dup=1; x-dup=2
+
+--paramå
+Content-Type: text/plain; charset="us-ascii"; format=flowed; delsp=yes
+
+parameter exercise
+--params
+montent-Type: application/octet-stream;
+ X-Long-Parameter="AAent; filename="smime.p7s"
+
+MIIEOQYJKoZIhvcNAQcCoIIEKjCCBCYCAQExDTALBglghkgBZQMEAgEwCwYJKoZIhvcNAQcBoIIC
+tDCCArAwggGYoAMCAQICCDimHWBPg7sXMA0GCSqAgEwCwYJKoZIhvcNAQcBoIIC
+tDCCArAwggGYoAMCAQICCDimHWBPg7sXMA0GCSqAgEwCwYJKoZIhvcNAQcBoIIC
+tDCCArAwggGYoAMCAQICCDimHWBPg7sXMA0GCSqAgEwCwYJKoZIhvcNAQcBoIIC
+tDCCArAwggGYoAMCAQICCDimHWBPg7sXMA0GCSqAgEwCwYJKoZIhvcNAQcBoIIC
+tDCCArAwggGYoAMCAQICCDimHWBPg7sXMA0GCSqAgEwCwYJKoZIhvcNAQcBoIIC
+tDCCArAwggGYoAMCAQICCDimHWBPg7sXMA0GCSqAgEwCwYJKoZIhvcNAQcBoIIC
+tDCCArAwggGYoAMCAQICCDimHWBPg7sXMA0GCSqAgEwCwYJKoZIhvcNAQcBoIIC
+tDCCArAwggGYoAMCAQICCDimHWBPg7sXMA0GCSqAgEwCwYJKoZIhvcNAQcBoIIC
+tDCCArAwggGYoAMCAQICCDimHWBPg7sXMA0GCSqGSIb3DQEBCwUAMB‡¢Q1Oªã·FùTfvÝ91dGxt
+aW1lIEZ1enowHhcNMjYxMjExMDkwODQ1WhcNMjYxMjEzMDkwODQ1WjAYMRYwFAYDVQQDEw1PdXRs
+bWltZSBGdXp6MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtzuPL¶&)íÐŒ›ì4ïVÆéaA˜»xé rfWˆƒêÿñN«ì€Ä_uªß‘ãÛÒOzô™

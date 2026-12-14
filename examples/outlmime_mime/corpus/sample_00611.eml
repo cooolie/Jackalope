@@ -1,0 +1,28 @@
+From: pZ»X(ŒV¿È$∏ˇ!öèAíˇYAAA"; name*=utf-8''%-stream; X-Long-Parameter="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA¯AAAAAAAAAAAAAAAAAAAAAAAAAAA"; name*=utf-8''%-stream; X-Long-Parameter="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"; name*==? name*==? name*==? name*==? name*==? name*==? øame*==? name*==? name*==? name*==? name*==? name*==? name*==? name*==? name*==? name*==? name*==? name*==? name*==? name*==? name*==? name*==? name*==? name*==? name*==? name*==? name*==? name*==? name*==? name*==? name*==? name*==Ê name*==? name*==? name*==? name*==? name*==? name*==? name*==? name*==? name*==? name*==? name*==? name*==? name*â:˘p™•då|¶ ÀÖø<W+3òº£"úx™÷'Ã”LﬁöWlSˆñå¬t
+Subject: Invite
+MIME-Version: 1.0
+Content-Type: text/calendar; method=CANCEL; charset="utf-8"
+
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Test//EN
+METHOD:CANCEL
+BEGIN:VTIMEZONE
+TZID:Pacific Standard Time
+BEGIN:STANDARD
+DTSTART:16011104T020„00
+RRULE:FREQ=YEARLY;BYDAY=1SU;BYMONTH=11
+TZOFFSETFROM:-0700
+TZOFFSETTO:-0800
+END:STANDARD
+BEGIN:DAYLIGHT
+DTSTART:16010311T020000
+RRULE:FREQ=YEARLY;BYDAY=2SU;BYMONTH=3
+TZOFFSETFROM:-0800
+TZOFFSETTO:-0700
+END:DAYLIGHT
+END:VTIMEZONE
+BEGIN:VEVENT
+UID:evt12345@example.test
+SEQUENCE:1
+ORGANIZﬁÁ±PÆMë‡)¡ìR≠hW*‹à]ùysﬂ4“º~JG˙’Reply-To:î”3wÇ¨OÌµˇ›ÆT	€˚(Í

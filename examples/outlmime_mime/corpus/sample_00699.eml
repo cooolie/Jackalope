@@ -1,0 +1,37 @@
+Fro: sender@example.test
+To: reUß<ù¯žË(*GZ}yÂ08mˆ×ó”ízBÕÖ—³²KÔ+7Å»8PÉ@ÿÖ!zDˆ2ÂÝgÙšÉTÏóÆ(ê¯™2ÚI‡è»ÝŽÏÁA—3ût(                                   ¦z(\…ûÀT0oX ½lq’È0 +0800
+Messah4-ID: <report-encoded@example.test>
+M‰br÷WA,t<½2 Dec 2026 10:00:00 +0800
+Message-ID: <ôroperty-roundtrip@example.test>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="props"
+X-Mailer: synthetic mailer
+X-MimeOLE: Produced By Microsoft MimeOLE
+X-Priority: 3
+X-MSMail-Priority: Normal
+Importance: Normal
+Sensitivity: Normal
+Thread-Index: Ac7Q7v7v7v7v7v7v7v7v7v7v7v7v7v7v7v7v7v7v7v7v7v7v
+Content-Language: en-US
+X-MS-Exchange-Organization-AuthAs: Internal
+Disposition-Notification-To: =?utf-8?B?Wc6HWVm21bBIxFXI4FE=?= <a@example.test>, User <user@hgFoXfvqs.test>
+
+--props
+Content-Type: message/rfc822
+Content-Transfer-Encoding: quoted-printable
+
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="tnefsig"
+
+--tnefsig
+Content-Type: text/plain; charset=us-ascii
+
+synthetic TNEF body
+--tnefsig
+Content-Type: application/ms-tnef; name="winmail64
+Content-Disposition: attachment; filename="a.bin"
+
+AAECAwQ=
+--b1--
+--tnefsig--
+--props--

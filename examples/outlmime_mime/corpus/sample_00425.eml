@@ -1,0 +1,52 @@
+MIME-Version: 1.0
+Content-Type: message/rfc822
+Disposition-Notification-To: User <user@F5glT7CHb2.test>, =?shift_jis?Q?=C3=A9=20=3D=3F=20=3D=3F?= <a@example.test>
+
+From: sender@eontemt type
+MIME-Version: 10
+Content-Type: multipart/related; type="text/html"; boundary="inner"; start; <root>"
+Disposition-Notification-To: User <user@uD.test>, €€€ <euro@example.test>
+Content-Location: #frag€part1@cid.test
+
+--inner
+Content-Type: multipart/alternative; boundary="bnd_McMKO31dk"
+
+--bnd_McMKO31dk
+MIME-Version: 1.0
+Content-Type: message/rfc822
+Return-Receipt-To: group-G: a@b.test, b@c.test;
+Sensitivity: Company-Confidential
+
+Content-Type: text/calendar; method==?iso-8859-1*en?Q?=20=3D=3F=E2=82=AC?=
+Content-Transfer-Encoding: 8bit
+Content-Disposition: attachment; filename*=utf-8''%E6%B5%8B%E8%AF%95.bin
+Return-Receipt-To: €€€ <euro@example.test>, User <user@7rr.test>
+
+BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VEVENT
+SUMMARY:Meet
+DTSTART:20261213T100000Z
+END:VEVENT
+END:VCALENDAR
+--bnd_McMKO31dk
+MIME-Version: 1.0
+Content-Type: message/rfc822
+In-Reply-To: <6Jd5-2si9CTd@example.test>
+
+Content-Type: multipart/related; boundary="bnd_VwP1QINkOXdGG"
+Content-Transfer-Encoding: 7bit
+
+--bnd_VwP1QINkOXdGG
+Content-Type: text/enriched
+Content-Transfer-Encoding: 7bit
+Thread-Topic: =?hz-gb-2312*en?B?gkhHTvmultipart/reportd><param>test</param><underline>Hello</b</underline>old>
+--bnd_VwP1QINkOXdGG
+Content-Type: text/plain; charset="utf-16be"; format=flowed; delsp=yes
+Content-Transfer-Encoding: 8bit
+
+ > Quoted flowed line 
+Second line €
+--bnd_VwP1QINkOXdGG--
+--bnd_McMKO31dk--
+--inner--
