@@ -259,6 +259,7 @@ private:
   uint64_t target_offset;
   std::string target_module;
   std::string target_method;
+  std::string inject_dll;
   CallingConvention calling_convention;
   void *target_address;
   void *saved_sp;

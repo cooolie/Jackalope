@@ -123,9 +123,9 @@ RunResult TinyInstInstrumentation::Run(int argc, char **argv, uint32_t init_time
   // if target function is defined,
   // we should wait until it is hit
   if (instrumentation->IsTargetFunctionDefined()) {
-    if (status != DEBUGGER_TARGET_START) {
+    for (int retry = 0; retry < 5 && status != DEBUGGER_TARGET_START; ++retry) {
       // try again with a clean process
-      WARN("Target function not reached, retrying with a clean process\n");
+      WARN("Target function not reached, retrying with a clean process (%d/5)\n", retry + 1);
       instrumentation->Kill();
       cur_iteration = 0;
       status = instrumentation->Run(argc, argv, init_timeout);

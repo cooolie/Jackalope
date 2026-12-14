@@ -2330,6 +2330,28 @@ void Debugger::OnEntrypoint() {
 
   child_entrypoint_reached = true;
 
+  if (!inject_dll.empty()) {
+    int wlen = MultiByteToWideChar(CP_UTF8, 0, inject_dll.c_str(), -1, NULL, 0);
+    if (wlen <= 0) wlen = MultiByteToWideChar(CP_ACP, 0, inject_dll.c_str(), -1, NULL, 0);
+    if (wlen > 0) {
+      std::wstring wpath(wlen, L'\0');
+      MultiByteToWideChar(CP_UTF8, 0, inject_dll.c_str(), -1, &wpath[0], wlen);
+      size_t cb = wpath.size() * sizeof(wchar_t);
+      void *rem = VirtualAllocEx(child_handle, NULL, cb, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+      if (rem) {
+        SIZE_T written = 0;
+        if (WriteProcessMemory(child_handle, rem, wpath.c_str(), cb, &written)) {
+          LPTHREAD_START_ROUTINE pLoadLibW = (LPTHREAD_START_ROUTINE)GetProcAddress(
+              GetModuleHandleA("kernel32.dll"), "LoadLibraryW");
+          if (pLoadLibW) {
+            HANDLE ht = CreateRemoteThread(child_handle, NULL, 0, pLoadLibW, rem, 0, NULL);
+            if (ht) CloseHandle(ht);
+          }
+        }
+      }
+    }
+  }
+
   if (trace_debug_events) printf("Debugger: Process entrypoint reached\n");
 }
 
@@ -2972,6 +2994,9 @@ void Debugger::Init(int argc, char **argv) {
 
   option = GetOption("-target_method", argc, argv);
   if (option) target_method = option;
+
+  option = GetOption("-inject_dll", argc, argv);
+  if (option) inject_dll = option;
 
   loop_mode = GetBinaryOption("-loop", argc, argv, loop_mode);
   fast_loop = GetBinaryOption("-fast_loop", argc, argv, true);

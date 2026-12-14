@@ -170,13 +170,17 @@ void Fuzzer::ValidateOptions(int argc, char **argv) {
     "-delivery", "-file_extension", "-iterations_per_round", "-dict",
     "-grammar", "-test_grammar", "-grammar_mutation_falloff",
     "-grammar_minimization_limit", "-iterations", "-target_env",
-    "-target_module", "-target_method", "-target_offset", "-nargs",
+    "-target_module", "-target_method", "-target_offset", "-nargs", "-inject_dll",
     "-callconv", "-covtype", "-mem_limit", "-stack_offset",
     "-instrument_module", "-instrument_transitive", "-indirect_instrumentation",
-    "-patch_module_entries", "-repro", "-max_time", "-max_execs"
+    "-patch_module_entries", "-repro", "-max_time", "-max_execs",
+    "-metafile_max_steps", "-metafile_crossover_pct",
+    "-xbase_max_steps", "-xbase_crossover_pct", "-nrounds"
   };
   static const std::unordered_set<std::string> known_flag_options = {
     "-h", "--help", "-save_hangs", "-restore", "-resume", "-overwrite",
+    "-metafile", "-metafile_only", "-metafile_full_fixup", "-metafile_valid_only",
+    "-xbase", "-xbase_only", "-xbase_full_fixup", "-xbase_valid_only",
     "-clean_target_on_coverage", "-minimize_samples", "-keep_samples_in_memory",
     "-quiet", "-adaptive_sched", "-track_ranges", "-dry_run",
     "-incremental_coverage", "-add_all_inputs", "-dump_coverage",
