@@ -26,7 +26,24 @@ static bool g_use_shared_memory = false;
 static bool g_include_file_api = false;
 static bool g_enable_docex = false;
 static bool g_full_mode = false;
+static bool g_skip_known_dib_oob = false;
 static bool g_quiet = false;
+
+// RAII guard so IMsoBlip / IStream objects do not leak when MSO.DLL throws C++ exceptions (e.g. SafeIntException).
+struct ComGuard {
+  IUnknown *ptr = nullptr;
+  ComGuard() = default;
+  explicit ComGuard(void *p) : ptr(static_cast<IUnknown *>(p)) {}
+  ~ComGuard() {
+    if (ptr) ptr->Release();
+  }
+  void reset(void *p = nullptr) {
+    if (ptr) ptr->Release();
+    ptr = static_cast<IUnknown *>(p);
+  }
+  ComGuard(const ComGuard &) = delete;
+  ComGuard &operator=(const ComGuard &) = delete;
+};
 
 // Track and immediately delete temporary files MSO.dll creates in INetCache\Content.MSO\
 // so long fuzzing runs do not leak millions of files and degrade NTFS performance.
@@ -465,6 +482,7 @@ static void exercise_mso_blip(void *pib, int bt, uint32_t h) {
   using FnSave   = int(__cdecl *)(void *, IStream *, int, const void *);
   IStream *out_stm = SHCreateMemStream(nullptr, 0);
   if (out_stm) {
+    ComGuard out_stm_guard(out_stm);
     LARGE_INTEGER zero = {};
     reinterpret_cast<FnExport>(vt[17])(pib, out_stm, 2, 0, nullptr);
     out_stm->Seek(zero, STREAM_SEEK_SET, nullptr);
@@ -479,7 +497,6 @@ static void exercise_mso_blip(void *pib, int bt, uint32_t h) {
       out_stm->Seek(zero, STREAM_SEEK_SET, nullptr);
     }
     reinterpret_cast<FnSave>(vt[19])(pib, out_stm, bt, fbh_buf);
-    out_stm->Release();
   }
 
   // [22] FCloneWithRotation(&pib_rot, axis, angle)
@@ -547,17 +564,17 @@ static void fuzz_via_istream(const uint8_t *data, uint32_t size, int bt, uint32_
 
     IStream *stm = SHCreateMemStream(g_stream_buf, 58u + size);
     if (stm) {
+      ComGuard stm_guard(stm);
       try {
         void *pib = nullptr;
         if (g_fload_blip(bt, &pib, stm, nullptr) && pib) {
+          ComGuard pib_guard(pib);
           if (run_exercise) {
             exercise_mso_blip(pib, bt, h);
           }
-          static_cast<IUnknown *>(pib)->Release();
         }
       } catch (...) {
       }
-      stm->Release();
     }
   }
 
@@ -580,9 +597,11 @@ static void fuzz_via_istream(const uint8_t *data, uint32_t size, int bt, uint32_
 
     IStream *stm = SHCreateMemStream(g_stream_buf, 58u + zlen);
     if (stm) {
+      ComGuard stm_guard(stm);
       try {
         void *pib = nullptr;
         if (g_fload_blip(bt, &pib, stm, nullptr) && pib) {
+          ComGuard pib_guard(pib);
           auto **vt = *reinterpret_cast<void ***>(pib);
           if (bt == 2) {
             using FnHemf = HENHMETAFILE(__cdecl *)(void *, HDC, const wchar_t *, void *);
@@ -593,11 +612,9 @@ static void fuzz_via_istream(const uint8_t *data, uint32_t size, int bt, uint32_
             HMETAFILE h_out = reinterpret_cast<FnHmf>(vt[24])(pib, nullptr, 0, nullptr);
             if (h_out) DeleteMetaFile(h_out);
           }
-          static_cast<IUnknown *>(pib)->Release();
         }
       } catch (...) {
       }
-      stm->Release();
     }
   }
 }
@@ -626,17 +643,40 @@ static void fuzz_dib_blip(const uint8_t *data, uint32_t size, uint32_t h) {
   p[24] = 0xFF; // OfficeArtBlipDIB tag byte
   memcpy(p + 25, dib, dib_size);
 
+  // Optional campaign filter for known MSO.DLL Heap OOB Read in GPIMAGEHOLDER::FInitBITMAPINFO:
+  // Ordinal_31468 validates DIB length via Ordinal_57041 (which clamps biClrUsed to 0 for bpp>=16
+  // and to (1<<bpp) for bpp<=8), whereas FInitBITMAPINFO computes pBits via Ordinal_45964 using
+  // unclamped biClrUsed*4, passing an out-of-bounds pBits pointer to Gdiplus::Bitmap::Bitmap.
+  if (g_skip_known_dib_oob && dib_size >= 40u) {
+    uint32_t bi_size = 0, bi_clr_used = 0;
+    uint16_t bi_bpp = 0;
+    memcpy(&bi_size, p + 25 + 0, 4);
+    memcpy(&bi_bpp, p + 25 + 14, 2);
+    memcpy(&bi_clr_used, p + 25 + 32, 4);
+    if (bi_size == 40u && bi_clr_used > 0u && bi_clr_used <= 256u) {
+      if (bi_bpp >= 16u || (bi_bpp > 0u && bi_bpp <= 8u && bi_clr_used > (1u << bi_bpp))) {
+        uint32_t clamped = (bi_bpp >= 16u) ? 0u : (1u << bi_bpp);
+        memcpy(p + 25 + 32, &clamped, 4);
+        uint32_t bi_clr_imp = 0;
+        memcpy(&bi_clr_imp, p + 25 + 36, 4);
+        if (bi_clr_imp > clamped) {
+          memcpy(p + 25 + 36, &clamped, 4);
+        }
+      }
+    }
+  }
+
   IStream *stm = SHCreateMemStream(g_stream_buf, 25u + dib_size);
   if (!stm) return;
+  ComGuard stm_guard(stm);
   try {
     void *pib = nullptr;
     if (g_fload_blip(7, &pib, stm, nullptr) && pib) {
+      ComGuard pib_guard(pib);
       exercise_mso_blip(pib, 7, h);
-      static_cast<IUnknown *>(pib)->Release();
     }
   } catch (...) {
   }
-  stm->Release();
 }
 
 // Feed raw fuzz bytes directly as an MS-ODRAW blip stream (with optional 8B FBH)
@@ -742,8 +782,8 @@ extern "C" __declspec(dllexport) void fuzz(char *name) {
       if (g_full_mode || route < 4u) {
         void *pib = nullptr;
         if (g_fcreate_emf_blip(&pib, hemf, nullptr) && pib) {
+          ComGuard pib_guard(pib);
           exercise_mso_blip(pib, 2, h);
-          static_cast<IUnknown *>(pib)->Release();
         }
       }
       if ((g_full_mode || route == 7u) && g_hr_create_blip) {
@@ -849,8 +889,8 @@ extern "C" __declspec(dllexport) void fuzz(char *name) {
     try {
       void *pib_b64 = nullptr;
       if (g_hr_load_base64(g_b64_buf, 0, &pib_b64, nullptr) >= 0 && pib_b64) {
+        ComGuard pib_guard(pib_b64);
         exercise_mso_blip(pib_b64, 7, h);
-        static_cast<IUnknown *>(pib_b64)->Release();
       }
     } catch (...) {
     }
@@ -1027,7 +1067,7 @@ static int run_standalone(const std::wstring &custom_emf, int bench_iters) {
 
 static void print_usage(const char *prog) {
   printf("Usage:\n");
-  printf("  Fuzz mode:       %s [--mso-dir <dir>] [--full] [--include-file-api] [-q] <-f|-m> <file|shmem>\n", prog);
+  printf("  Fuzz mode:       %s [--mso-dir <dir>] [--full] [--skip-known-dib-oob] [--include-file-api] [-q] <-f|-m> <file|shmem>\n", prog);
   printf("  Standalone mode: %s [--bench <N>] [mso_dir] [custom_emf]\n", prog);
 }
 
@@ -1052,6 +1092,8 @@ int main(int argc, char **argv) {
       g_enable_docex = true;
     } else if (strcmp(argv[i], "--full") == 0) {
       g_full_mode = true;
+    } else if (strcmp(argv[i], "--skip-known-dib-oob") == 0) {
+      g_skip_known_dib_oob = true;
     } else if (strcmp(argv[i], "--mso-dir") == 0 && i + 1 < argc) {
       mso_dir = utf8_to_wide(argv[++i]);
     } else if (strcmp(argv[i], "--bench") == 0 && i + 1 < argc) {

@@ -2003,7 +2003,9 @@ void TinyInst::OnProcessCreated() {
   Debugger::OnProcessCreated();
 
   if ((child_ptr_size == 4) && unwind_generator->Is64BitOnly()) {
-    WARN("generate_unwind used with 32-bit process. Disabling.");
+    if (generate_unwind_explicit) {
+      WARN("generate_unwind used with 32-bit process. Disabling.");
+    }
     delete unwind_generator;
     unwind_generator = new UnwindGenerator(*this);
   }
@@ -2213,7 +2215,20 @@ void TinyInst::Init(int argc, char **argv) {
       FATAL("Unknown -patch_module_entries value");
   }
 
+  generate_unwind_explicit = false;
+  for (int i = 0; i < argc; i++) {
+    if (strcmp(argv[i], "--") == 0) break;
+    if (strcmp(argv[i], "-generate_unwind") == 0 ||
+        strncmp(argv[i], "-generate_unwind=", 17) == 0) {
+      generate_unwind_explicit = true;
+      break;
+    }
+  }
+#if defined(_WIN64)
+  generate_unwind = GetBinaryOption("-generate_unwind", argc, argv, true);
+#else
   generate_unwind = GetBinaryOption("-generate_unwind", argc, argv, false);
+#endif
 #if defined(WIN32) || defined(_WIN32) || defined(__WIN32)
   rwx_jit = GetBinaryOption("-rwx_jit", argc, argv, true);
 #else

@@ -132,16 +132,25 @@ void WinUnwindGenerator::OnModuleInstrumented(ModuleInfo* module) {
     std::vector<BYTE> hdr_buf(hdr_size);
     tinyinst_.RemoteRead((void *)module->min_address, hdr_buf.data(), hdr_size);
 
-    DWORD exception_table_offset;
-    DWORD exception_table_size;
+    DWORD exception_table_offset = 0;
+    DWORD exception_table_size = 0;
     if (!GetExceptionTableOffsetAndSize((char*)hdr_buf.data(), &exception_table_offset, &exception_table_size)) {
-      FATAL("Error getting exception table");
+      WARN("Error getting exception table for %s; skipping unwind generation for module\n",
+           module->module_name.c_str());
+      return;
+    }
+    if (exception_table_size == 0) {
+      return;
     }
     if ((size_t)exception_table_offset + exception_table_size > image_size) {
-      FATAL("Exception table out of bounds");
+      WARN("Exception table out of bounds for %s; skipping unwind generation for module\n",
+           module->module_name.c_str());
+      return;
     }
     if (exception_table_size % (3 * sizeof(DWORD))) {
-      FATAL("Incorrect exception table format?");
+      WARN("Incorrect exception table format for %s; skipping unwind generation for module\n",
+           module->module_name.c_str());
+      return;
     }
 
     size_t num_entries = exception_table_size / (3 * sizeof(DWORD));
@@ -539,11 +548,18 @@ size_t WinUnwindGenerator::WriteFunctionTable(ModuleInfo* module, FunctionTable&
 
 size_t WinUnwindGenerator::MaybeRedirectExecution(ModuleInfo* module, size_t IP) {
   WinUnwindData* unwind_data = (WinUnwindData*)module->unwind_data;
+  if (!unwind_data || unwind_data->original_function_infos.empty()) {
+    return IP;
+  }
 
   size_t code_size_before = module->instrumented_code_allocated;
 
   // TODO(ifratric) is this sufficient?
   size_t max_function_table_size = unwind_data->original_function_infos.size() * 3;
+  size_t max_budget_entries = (module->instrumented_code_size / 4) / (sizeof(DWORD) * 3);
+  if (max_budget_entries > 0 && max_function_table_size > max_budget_entries) {
+    max_function_table_size = max_budget_entries;
+  }
   size_t function_table_addr = WriteFunctionTable(module, unwind_data->function_table, max_function_table_size);
 
   unwind_data->CommitLastTranslated();

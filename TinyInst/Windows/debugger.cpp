@@ -2583,11 +2583,22 @@ DebuggerStatus Debugger::ProcessDebugEvent(LPDEBUG_EVENT DebugEv, bool killing, 
     }
     break;
 
-  case EXIT_PROCESS_DEBUG_EVENT:
-    if (trace_debug_events) printf("Debugger: Process exit\n");
+  case EXIT_PROCESS_DEBUG_EVENT: {
+    DWORD exit_code = DebugEv->u.ExitProcess.dwExitCode;
+    if (trace_debug_events) {
+      printf("Debugger: Process exit (code=0x%08lx)\n", (unsigned long)exit_code);
+    }
+    if (!killing && exit_code == 0xE06D7363u) {
+      static bool warned_cxx_exit = false;
+      if (!warned_cxx_exit) {
+        warned_cxx_exit = true;
+        WARN("Target exited with unhandled MSVC C++ exception (0xE06D7363); ensure -generate_unwind is enabled for x64 C++ modules\n");
+      }
+    }
     OnProcessExit();
     *alive = false;
     break;
+  }
 
   case LOAD_DLL_DEBUG_EVENT: {
     if(!killing) HandleDllLoadInternal(&DebugEv->u.LoadDll);

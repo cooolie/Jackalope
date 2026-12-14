@@ -262,6 +262,7 @@ private:
   bool trace_module_entries;
 
   bool generate_unwind;
+  bool generate_unwind_explicit = false;
 
   bool page_extend_modules;
   bool rwx_jit;
