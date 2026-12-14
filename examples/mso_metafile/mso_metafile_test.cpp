@@ -399,7 +399,7 @@ static void exercise_mso_blip(void *pib, int bt, uint32_t h) {
   POINT pt = {};
   reinterpret_cast<FnGetPt>(vt[26])(pib, &pt);
   reinterpret_cast<FnGetPt>(vt[28])(pib, &pt);
-  if (g_mf_get_bounds) {
+  if (g_mf_get_bounds && (bt == 2 || bt == 3)) {
     RECT rc_b = {};
     g_mf_get_bounds(pib, &rc_b);
   }
@@ -460,7 +460,7 @@ static void exercise_mso_blip(void *pib, int bt, uint32_t h) {
     reinterpret_cast<FnDrawToDib>(vt[31])(pib, reinterpret_cast<BITMAPINFO *>(&bmi8), g_dib8_bits, bdp8, 0, nullptr);
   }
 
-  // [17] FExport(IStream*, bt, flags, abort) to EMF (2), WMF (3), PNG (6) + [19] FSave(&fbh)
+  // [17] FExport(IStream*, bt, flags, abort) to EMF (2), WMF (3), JPEG (5), PNG (6), GIF (10) + [19] FSave(&fbh)
   using FnExport = int(__cdecl *)(void *, IStream *, int, uint64_t, void *);
   using FnSave   = int(__cdecl *)(void *, IStream *, int, const void *);
   IStream *out_stm = SHCreateMemStream(nullptr, 0);
@@ -472,15 +472,24 @@ static void exercise_mso_blip(void *pib, int bt, uint32_t h) {
     out_stm->Seek(zero, STREAM_SEEK_SET, nullptr);
     reinterpret_cast<FnExport>(vt[17])(pib, out_stm, 6, 0, nullptr);
     out_stm->Seek(zero, STREAM_SEEK_SET, nullptr);
+    if (bt == 7 || g_full_mode || ((h >> 12) & 3u) == 0u) {
+      reinterpret_cast<FnExport>(vt[17])(pib, out_stm, 10, 0, nullptr); // GIF -> CBitmapSurface::FWriteGif -> GIFBMC::FFlush
+      out_stm->Seek(zero, STREAM_SEEK_SET, nullptr);
+      reinterpret_cast<FnExport>(vt[17])(pib, out_stm, 5, 0, nullptr);  // JPEG -> JFIFBMC
+      out_stm->Seek(zero, STREAM_SEEK_SET, nullptr);
+    }
     reinterpret_cast<FnSave>(vt[19])(pib, out_stm, bt, fbh_buf);
     out_stm->Release();
   }
 
   // [22] FCloneWithRotation(&pib_rot, axis, angle)
-  if (g_full_mode || heavy_slot == 3u) {
+  if (g_full_mode || heavy_slot == 3u || bt == 7) {
     using FnCloneRot = int(__cdecl *)(void *, void **, int, int);
+    static const int kAngles[3] = {90, 180, 270};
+    int axis = static_cast<int>((h >> 16) & 1u);
+    int angle = kAngles[(h >> 17) % 3u];
     void *pib_rot = nullptr;
-    if (reinterpret_cast<FnCloneRot>(vt[22])(pib, &pib_rot, 0, 90) && pib_rot) {
+    if (reinterpret_cast<FnCloneRot>(vt[22])(pib, &pib_rot, axis, angle) && pib_rot) {
       static_cast<IUnknown *>(pib_rot)->Release();
     }
   }
@@ -591,6 +600,43 @@ static void fuzz_via_istream(const uint8_t *data, uint32_t size, int bt, uint32_
       stm->Release();
     }
   }
+}
+
+// Wrap raw DIB (or BMP with 14-byte BITMAPFILEHEADER stripped) into an MS-ODRAW OfficeArtBlipDIB
+// stream (recType=0xF01F, 17-byte header: 16B UID + 1B 0xFF tag) and load via MsoFLoadBlip(bt=7).
+// Directly exercises GDIDibBlip::FCloneWithRotation and GIFBMC::FFlush / ProtoBMC::CbOA via FExport(10/6/5).
+static void fuzz_dib_blip(const uint8_t *data, uint32_t size, uint32_t h) {
+  if (!data || size < 12 || size > MAX_SAMPLE_SIZE) return;
+  const uint8_t *dib = data;
+  uint32_t dib_size = size;
+  if (size > 14 && data[0] == 'B' && data[1] == 'M') {
+    dib = data + 14;
+    dib_size = size - 14;
+  }
+  if (dib_size < 12) return;
+
+  const uint16_t ver_inst = static_cast<uint16_t>(0x7A8u << 4);
+  const uint16_t rec_type = 0xF01Fu;
+  const uint32_t body_len = 17u + dib_size;
+  uint8_t *p = g_stream_buf;
+  memcpy(p + 0, &ver_inst, 2);
+  memcpy(p + 2, &rec_type, 2);
+  memcpy(p + 4, &body_len, 4);
+  memset(p + 8, 0x03, 16);
+  p[24] = 0xFF; // OfficeArtBlipDIB tag byte
+  memcpy(p + 25, dib, dib_size);
+
+  IStream *stm = SHCreateMemStream(g_stream_buf, 25u + dib_size);
+  if (!stm) return;
+  try {
+    void *pib = nullptr;
+    if (g_fload_blip(7, &pib, stm, nullptr) && pib) {
+      exercise_mso_blip(pib, 7, h);
+      static_cast<IUnknown *>(pib)->Release();
+    }
+  } catch (...) {
+  }
+  stm->Release();
 }
 
 // Feed raw fuzz bytes directly as an MS-ODRAW blip stream (with optional 8B FBH)
@@ -803,6 +849,7 @@ extern "C" __declspec(dllexport) void fuzz(char *name) {
     try {
       void *pib_b64 = nullptr;
       if (g_hr_load_base64(g_b64_buf, 0, &pib_b64, nullptr) >= 0 && pib_b64) {
+        exercise_mso_blip(pib_b64, 7, h);
         static_cast<IUnknown *>(pib_b64)->Release();
       }
     } catch (...) {
@@ -842,6 +889,14 @@ extern "C" __declspec(dllexport) void fuzz(char *name) {
       bool run_zlib   = g_full_mode || ((h & 7u) == 1u);
       if (run_uncomp || run_zlib) {
         fuzz_via_istream(g_sample_buf, sample_size, 2, h, run_uncomp, run_zlib, g_full_mode || (((h >> 12) & 3u) == 0u));
+      }
+      // Exercise GDIDibBlip::FCloneWithRotation & GIFBMC::FFlush / ProtoBMC::CbOA on raw DIB/BMP inputs
+      uint32_t first_u32 = 0;
+      memcpy(&first_u32, g_sample_buf, 4);
+      bool looks_like_dib = (g_sample_buf[0] == 'B' && g_sample_buf[1] == 'M') ||
+                            first_u32 == 12u || first_u32 == 40u || first_u32 == 108u || first_u32 == 124u;
+      if (g_full_mode || looks_like_dib || ((h & 7u) == 3u)) {
+        fuzz_dib_blip(g_sample_buf, sample_size, h);
       }
     }
     fuzz_raw_msodraw_stream(g_sample_buf, sample_size);
