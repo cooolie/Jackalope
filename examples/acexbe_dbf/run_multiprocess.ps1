@@ -1,10 +1,11 @@
 param(
-  [int]$Workers = 4,
+  [int]$Workers = 2,
   [string]$InDir = "R:\acexbe_smoke\out_fast\samples",
   [string]$WorkRoot = "R:\acexbe_mp",
   [int]$Port = 12345,
-  [int]$TimeoutMs = 2000,
+  [int]$TimeoutMs = 3000,
   [int]$InitTimeoutMs = 30000,
+  [int]$ServerUpdateSec = 15,
   [string]$MemLimit = "off"
 )
 
@@ -16,9 +17,19 @@ if (-not (Test-Path $fuzzer)) { throw "Missing $fuzzer" }
 if (-not (Test-Path $harness)) { throw "Missing $harness" }
 if (-not (Test-Path $InDir)) { throw "Missing InDir $InDir" }
 
-New-Item -ItemType Directory -Path "$WorkRoot\scratch", "$WorkRoot\logs" -Force | Out-Null
+New-Item -ItemType Directory -Path "$WorkRoot\scratch", "$WorkRoot\logs", "$WorkRoot\server_out" -Force | Out-Null
 
-$procs = @()
+# 1. Start dedicated CoverageServer (Jackalope -start_server only serves coverage sync)
+$srv = Start-Process -FilePath $fuzzer `
+  -ArgumentList @("-start_server", "127.0.0.1:$Port", "-out", "$WorkRoot\server_out") `
+  -RedirectStandardOutput "$WorkRoot\logs\server_stdout.txt" `
+  -RedirectStandardError "$WorkRoot\logs\server_stderr.txt" `
+  -PassThru -NoNewWindow
+Write-Output "[+] Started CoverageServer (PID=$($srv.Id), addr=127.0.0.1:$Port, out=$WorkRoot\server_out)"
+Start-Sleep -Seconds 1
+
+# 2. Start $Workers fuzzing worker processes
+$procs = @($srv)
 for ($i = 0; $i -lt $Workers; $i++) {
   $outDir = "$WorkRoot\out_w$i"
   New-Item -ItemType Directory -Path $outDir -Force | Out-Null
@@ -28,21 +39,16 @@ for ($i = 0; $i -lt $Workers; $i++) {
     "-memlimited", $MemLimit,
     "-in", $InDir,
     "-out", $outDir,
+    "-server", "127.0.0.1:$Port",
+    "-server_update_interval", "$ServerUpdateSec",
     "-t1", "$InitTimeoutMs", "-t", "$TimeoutMs",
     "-iterations", "10000", "-delivery", "shmem",
     "-instrument_module", "ACEXBE.DLL",
     "-target_module", "acexbe_dbf_harness.exe",
     "-target_method", "fuzz", "-nargs", "1",
-    "-persist", "-loop"
+    "-persist", "-loop",
+    "--", $harness, "-q", "--scratch-dir", "$WorkRoot\scratch", "-m", "@@"
   )
-
-  if ($i -eq 0) {
-    $argsList += @("-start_server", "127.0.0.1:$Port")
-  } else {
-    $argsList += @("-server", "127.0.0.1:$Port")
-  }
-
-  $argsList += @("--", $harness, "-q", "--scratch-dir", "$WorkRoot\scratch", "-m", "@@")
 
   $p = Start-Process -FilePath $fuzzer `
     -ArgumentList $argsList `
@@ -50,9 +56,8 @@ for ($i = 0; $i -lt $Workers; $i++) {
     -RedirectStandardError "$WorkRoot\logs\w${i}_stderr.txt" `
     -PassThru -NoNewWindow
   $procs += $p
-  Write-Output "[+] Started worker #$i (PID=$($p.Id), role=$(if ($i -eq 0) {'server'} else {'client'}), out=$outDir)"
-  if ($i -eq 0) { Start-Sleep -Seconds 2 }
+  Write-Output "[+] Started worker #$i (PID=$($p.Id), out=$outDir)"
 }
 
-Write-Output "[+] All $Workers workers launched. Logs in $WorkRoot\logs\"
+Write-Output "[+] CoverageServer + $Workers workers launched. Logs in $WorkRoot\logs\"
 Write-Output "    To stop all: Stop-Process -Id $($procs.Id -join ', ') -Force"
