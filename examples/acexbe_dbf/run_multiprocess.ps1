@@ -7,6 +7,7 @@ param(
   [int]$InitTimeoutMs = 90000,
   [int]$ServerUpdateSec = 15,
   [string]$MemLimit = "off",
+  [switch]$Resume,
   [switch]$Wait
 )
 
@@ -16,13 +17,15 @@ $harness = "f:\antigravity\Jackalope\build\examples\acexbe_dbf\Release\acexbe_db
 
 if (-not (Test-Path $fuzzer)) { throw "Missing $fuzzer" }
 if (-not (Test-Path $harness)) { throw "Missing $harness" }
-if (-not (Test-Path $InDir)) { throw "Missing InDir $InDir" }
+if (-not $Resume -and -not (Test-Path $InDir)) { throw "Missing InDir $InDir" }
 
 New-Item -ItemType Directory -Path "$WorkRoot\scratch", "$WorkRoot\logs", "$WorkRoot\server_out" -Force | Out-Null
 
 # 1. Start dedicated CoverageServer (Jackalope -start_server only serves coverage sync)
+$srvArgs = @("-start_server", "127.0.0.1:$Port", "-out", "$WorkRoot\server_out")
+if ($Resume) { $srvArgs += "-resume" }
 $srv = Start-Process -FilePath $fuzzer `
-  -ArgumentList @("-start_server", "127.0.0.1:$Port", "-out", "$WorkRoot\server_out") `
+  -ArgumentList $srvArgs `
   -RedirectStandardOutput "$WorkRoot\logs\server_stdout.txt" `
   -RedirectStandardError "$WorkRoot\logs\server_stderr.txt" `
   -PassThru -NoNewWindow
@@ -35,10 +38,11 @@ for ($i = 0; $i -lt $Workers; $i++) {
   $outDir = "$WorkRoot\out_w$i"
   New-Item -ItemType Directory -Path $outDir -Force | Out-Null
 
+  $inArg = if ($Resume) { "-" } else { $InDir }
   $argsList = @(
     "-xbase", "-nthreads", "1", "-minimize_samples", "-generate_unwind",
     "-memlimited", $MemLimit,
-    "-in", $InDir,
+    "-in", $inArg,
     "-out", $outDir,
     "-server", "127.0.0.1:$Port",
     "-server_update_interval", "$ServerUpdateSec",
@@ -47,9 +51,10 @@ for ($i = 0; $i -lt $Workers; $i++) {
     "-instrument_module", "ACEXBE.DLL",
     "-target_module", "acexbe_dbf_harness.exe",
     "-target_method", "fuzz", "-nargs", "1",
-    "-persist", "-loop",
-    "--", $harness, "-q", "--scratch-dir", "$WorkRoot\scratch", "-m", "@@"
+    "-persist", "-loop"
   )
+  if ($Resume) { $argsList += "-resume" }
+  $argsList += @("--", $harness, "-q", "--scratch-dir", "$WorkRoot\scratch", "-m", "@@")
 
   $p = Start-Process -FilePath $fuzzer `
     -ArgumentList $argsList `
