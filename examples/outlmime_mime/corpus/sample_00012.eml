@@ -1,0 +1,17 @@
+From: smime@example.com
+To: target@example.com
+Subject: smime encrypted
+MIME-Version: 1.0
+Content-Type: application/pkcs7-mime; smime-type=enveloped-data; name="smime.p7m"
+Content-Transfer-Encoding: base64
+Content-Disposition: attachment; filename="smime.p7m"
+
+MIIB+QYJKoZIhvcNAQcDoIIB6jCCAeYCAQAxggFAMIIBPAIBADAkMBgxFjAUBgNVBAMTDU91dGxt
+aW1lIEZ1enoCCDimHWBPg7sXMA0GCSqGSIb3DQEBAQUABIIBADB+VnADOWaaitWj5Vpwo0oU/Va9
++PFr3FdioHfhHlIrn2Fh+bh4flp+btW4EWRAE8ZVUn0kHnYbyaZ64ZdA3d5NTBoknpJFk7pILHqt
+BnQIIK/sVgzLBi2G9cCZjj8NjouPHjIcaSE98ygBRQhLFMUSHLurJSEpvE3eZNGtwYY2JjnaYFe8
+ZhThZxCZFsxX0zo5e/APW4mYygWupZKAXbTzUOMY6S/BhtAXNHQGDbs91dACDAG8FNx+51m/rb/9
+mdRZwBXTRWzcVUs/Q6FHufc2VPDmeLQ5OBbozDVZ8axBh4Lp5QYxiTjG8hAE0MQhdqTgjhjG4JSf
++UIRer9GZcwwgZwGCSqGSIb3DQEHATAdBglghkgBZQMEASoEEM+PHCKmg2631NBzE9c8nhqAcHMA
+QgjuujkPChxklSwCBkNgxGTmIYOyM2uqcSTlX2VAopFtvhFIl/pccRewRV3Smd2jNMI4Jsm45wDS
+HFy/w9IsFr/hPQam3EBtakxxDx5bLkP60JFi39aX+A6WZjwMyfkGxc7e7XV0ToVm0HQwb+U=

@@ -1,0 +1,10 @@
+From: postmaster@example.test
+To: receiver@example.test
+Subject: encoded read receipt
+Date: Sat, 12 Dec text/plain; charset=utf-8; format=flowed
+Content-Transfer-Encoding: 8bit
+X-RFC2646: Format=Flowed; Response
+
+a  b   c    d     e      f       g        h         i
+   leading and trailing    
+next    

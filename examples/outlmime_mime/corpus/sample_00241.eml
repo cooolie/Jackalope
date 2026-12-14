@@ -1,0 +1,12 @@
+ent-Type: message/rfc822
+Disposition-Notification-To: group-bnnGnm: a@b.Æest, b@c.test;
+Disposition-Notification-To: ð€€Àâ‚¬â‚¬â‚¬ <euro@example.test>
+Disposition-Notification-To: ð€€Àâ‚¬â‚¬â‚¬ <euro@examplþ.test>
+Content-Type: multipart/alternative; boundary="B_kfdH5d²áûÊgäáÐQš×~2…Õ3¨_[þ,8íSßÞ§³ášsV¹ÕEôkúñ{WL’3½´A­¥ù k¡Ã») ±Ù°w oÍeT;¤AW¼™OÊ~âFöL­á~£´oXrˆÛ¸úIGB5"; charset="shift_jis"
+Content-Tra_sfer-Encoding: x-uuencode
+Expires: Sun, 13 Dec 2026 23:59:59 +0800
+Thread-Index: 
+From: inneessage/disposisposisposisposisposisposisposisposisposisposisposisposisposisposisposisposisposisposisposisposisposisposisposisposisposisposisposisp text/plain
+
+inner body
+--outer--

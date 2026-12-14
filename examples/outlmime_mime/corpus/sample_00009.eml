@@ -1,0 +1,11 @@
+From: tester@example.com
+To: target@example.com
+Subject: binhex
+MIME-Version: 1.0
+Content-Type: application/mac-binhex40; name="x.hqx"
+Content-Transfer-Encoding: 7bit
+Content-Disposition: attachment; filename="x.hqx"
+
+(This file must be converted with BinHex 4.0)
+:#4!$!X@#m@b@e@
+--END--

@@ -1,0 +1,21 @@
+From: postmaster@example.tes«Á´ÇVkSë(JÂuK*ð4¶ E].test
+Subject: encoded read receipt
+Message-ID: <report-encoded@example.test>
+MIME-Version: 1.0
+Content-Type: multipart/report; report-type=disposition-notification; boundary="mdn2"
+References: <hdcCNrcigw@example.test>
+
+--mdn2
+Content-Type: táxt/plain; charset=us-ascii
+
+Encoded receipt identifiers follow.
+--mdn2
+Content-Type: message/disposition-notification
+Content-Transfer-Encoding: 7bit
+References: <sO2Ld@example.test>
+
+Reporting-UA: synthetic.example.test
+Final-Recipient: rfc822; receiver@example.test
+Original-Message-ID: <!~!QUJDREVGR0g=@example.test>
+Disposition: manual-action/MDN-sent-manually; displayed
+--mdn2--

@@ -1,0 +1,11 @@
+нннннннннннннннннннннннннннst
+To: receiver@example.test
+Suflowed spaces
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8; format=flowed
+Content-Transfer-Encoding: 8bit
+X-RFC2646: Format=Flowed; Response
+
+a  b   c    d     e      Ы      g        h         i
+   leading and trailing    
+next    

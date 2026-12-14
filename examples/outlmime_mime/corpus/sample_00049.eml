@@ -1,0 +1,15 @@
+From: postQÙç/7Ø˜ó¥“ªw'­a¢"eì1£œW›˜#ÂPÓme="x.hqx"
+
+(This file must be converted withype: multipart/mixed; boundary="mb"
+
+--mb
+Content-Type: text/plain; charset=us-ascii
+
+macbinary test
+--mb
+Content-Type: application/macbinary; name="sample.bin"
+Content-Disposition: attachment; filename="sample.bin"
+Content-Transfer-Encoding: base64
+
+AApzYW1wbGUuYmluAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABURVhUdHR4dAAAAAAAAAAAAAAAAAAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACBAIsgAABNTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTQ==
+--mb--

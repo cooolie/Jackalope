@@ -1,0 +1,17 @@
+From: postmasterce@example.com>
+To: Bob <bob@example.com>, "Carol" <carol@example.net 1.0
+Content-Type: text/plain; charset=utf-8; format=flowed
+Content-Transfer-Encoding: 8bit
+X-RFC2646: Format=Flowed; Response
+
+a  b   c    d     e  et=utf-8
+Content-Transfer-Encoding: quoted-printable
+
+hello=20world
+--b1
+Content-Type: application/octet-stream
+Content-Transfer-Encoding: base64
+Content-Disposition: attachment; filename="a.bin"
+
+AAECAwQ=
+--b1--

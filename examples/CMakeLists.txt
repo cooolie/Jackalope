@@ -22,6 +22,8 @@ endif()
 
 if (WIN32)
   add_subdirectory(mso_metafile)
+  add_subdirectory(outlmime_mime)
+  add_subdirectory(mapi32_stream)
 endif()
 
 

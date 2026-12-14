@@ -1,0 +1,56 @@
+ent-Type: message/rfc822
+From: inner;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;: {nner
+Content-Type: te8t/plain
+Content-Type: te8t/plain
+
+FL2-NFIzLR: attachment; filename*=iso-8859-1'en'%A3%20rates;
+ filename="fallback"; creation-date="Sat, 12 Dec 2026 09:00:00 +0000"
+Content-Transfer-Encoding: binary
+Content-Type: multipart/related; boundary="bnd_IHSe7MlKR"
+X-MS-TNEF-Correlator: b1Ha1dyiR
+X-Unsent: 0
+
+--bnd_IHSe7MlKR
+FL2-NFIzLR: attachment; filename*=iso-8859-1'en'%A3%20rates;
+ filename="fallback"; creation-date="Sat, 12 Dec 2026 09:00:00 +0000"
+Contnt-Type: multipart/mixed; boundary="bnd_MT9lDoRQgmIEA3"
+Content-Type: multipart/mixed; boundary="bnd_MT9lDoRQgmIEA3"; charset="us-ascii"
+
+--bnd_MT9lDoRQgmIEA3
+FL2-NFIzLR: attachment; filename*=iso-8859-1'en'%A3%20rates;
+ filename="fallback"; creation-date="Sat, 12 Dec 2026 09:00:00 +0000"
+Content-Transfer-Encoding: quoted-printable
+List-Unsubscribe: <mailto:unsub@example.test>, <https://example.test/unsub>
+Expiry-Date: Sun, 13 Dec 2026 23:59:59 +0800
+
+raw-data
+--paraS=8A=017f=A5Fd=E6=01d=06=DCI=E9=80Oq=E1=F2=B4=0B=E2v=A897i!b=D2C=94T=
+=99=F7=F8=C6G[=B3=F1=ACyf=89YSF=95wA=0E_m=8Fh=FA H=F0=83=8F=B4b=E0=C0=10=
+=1A=D0=00=1F]=15=B5TO=E0=18m*=1C=E8=A85=D9=A2=D6=E8=19=BE=9A=10=BB=AEez=9AR p)=EDKR=06=89F=FE=B0.=0C=1FS=EE=C6'=BE=AFN=06H=
+=D9=0C=E00,s=AE=0B^=CA=EC>=E4=AB=C6=F9=1FfR=E2]l=E3G=168=C9l=B0=FF=EF,g=F2=
+=7F=B3_=15=90O=82=B5=EEP=E4$2=E6=F5=0CV=CB=91*=A0`n=0Cm=B6=B1x/=B9=A7=0E=
+=85=D7S=F3=9C=B4=E0egM=9F=F9=E4vUYb	=08=CEa=C5=B3F=A1=A5=8B<=A7=F3=AA=10=
+=F1=ED-pQ=E4s--
+w=FE[=ECt=D4=0B=1A=F8=1A=99=E8=9C=C4f|=E4=DB=16=FD?=A9=BF!=D8=BBy=F3r	z=D5=
+=1B=83=12rC=3D7H=AF=CC|=CC=B0=A1h=AB=03=91xfE=10xM=88=7FQ+=C4=1B=DA=DF=FC
+X=A81=F8=07Y=14=19=B5=CE=FC'=BBx=7F=C3=06=8A=0C#/=D7=A2=B9=A6=E5=80^=81=E4=
+=16=F0=95=B9W=A2~\R~=B5=08H=F7=99=EAx=9D=B1=D6N=8DaP=AE=DE=17=8D=82=9D=D8=
+=FEr%a=8Dd=0E=CF=B6=B8=0B=E9=BC=FA=B9@=CD=B5=C3zxdB
+--bnd_MT9lDoRQgmIEA3
+Content-Type: text/vcard; charset="utf-8"
+Content-Transfer-Encoding: 8bit
+
+BEGIN:VCARD
+VERSION:3.0
+FN:5opW_38F0QMoQLjAhNGi
+EMAIL;TYPE=INTERNET:user@example.test
+
+PHOTO;ENCODING=b;TYPE=PNG:AAAA
+END:VCARD
+--bnd_MT9lDoRQgmIEA3--
+--bnd_IHSe7MlKR
+Content-Type: text/html; charset=utf-8
+Content-Transfer-Encoding: base64
+
+PGh0bWw+PGJvZHk+PHAgc3R5bGU9M2QnY29sb3I6cmVkJz5odG1sPC9wPjwvYm9keT48L2h0bWw+
+--bnd_IHSe7MlKR--

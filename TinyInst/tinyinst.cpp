@@ -1171,6 +1171,14 @@ ModuleInfo *TinyInst::GetModuleFromInstrumented(size_t address) {
   return NULL;
 }
 
+TinyInst::PatchModuleEntriesValue TinyInst::EffectivePatchModuleEntries(
+    const ModuleInfo *module) const {
+  if (module && module->disable_patch_module_entries) {
+    return PatchModuleEntriesValue::OFF;
+  }
+  return patch_module_entries;
+}
+
 void TinyInst::OnCrashed(Exception *exception_record) {
   // clear known entries on crash
   for (auto module : instrumented_modules) {
@@ -1222,6 +1230,42 @@ void TinyInst::OnCrashed(Exception *exception_record) {
     printf("%02x ", (unsigned char)(module->instrumented_code_local[i]));
   }
   printf("\n");
+
+#if defined(WIN32) || defined(_WIN32) || defined(__WIN32)
+  // Auto-detect and recover from GUARD_CF / .rdata pointer-patching faults inside
+  // TinyInst's instrumented code cache when -patch_module_entries was not forced.
+  if (!patch_module_entries_explicit &&
+      (EffectivePatchModuleEntries(module) & PatchModuleEntriesValue::DATA) &&
+      exception_record->type == ACCESS_VIOLATION) {
+    size_t acc = (size_t)exception_record->access_address;
+    bool is_non_canonical = (acc == (size_t)-1);
+    bool is_trampoline_fault = false;
+    if (offset + 6 <= module->instrumented_code_size) {
+      const unsigned char *p = (const unsigned char *)&module->instrumented_code_local[offset];
+      if (p[0] == 0xff && p[1] == 0x25) {
+        is_trampoline_fault = true;
+      }
+    }
+    bool should_disable = is_non_canonical || is_trampoline_fault;
+    if (!should_disable && !module->patched_entries_this_run.empty() && acc < 0x1000) {
+      if (++module->patched_entry_crash_count >= 3) {
+        should_disable = true;
+      }
+    }
+    if (should_disable) {
+      module->disable_patch_module_entries = true;
+      instrumentation_recovered_on_crash = true;
+      module->entry_offsets.clear();
+      module->patched_entries_this_run.clear();
+      module->data_ptr_slots.clear();
+      module->ext_iat_slots.clear();
+      module->ext_delay_ranges.clear();
+      module->data_ptr_slots_ready = false;
+      printf("[TinyInst] Auto-disabled patch_module_entries for %s after instrumented-cache/CFG fault (access=%p)\n",
+             module->module_name.c_str(), exception_record->access_address);
+    }
+  }
+#endif
 }
 
 // gets the address in the instrumented code corresponding to
@@ -1267,7 +1311,8 @@ bool TinyInst::TryExecuteInstrumented(char *address) {
            module->module_name.c_str(), static_cast<void*>(address),
            (size_t)address - (size_t)module->module_header );
   }
-  if (patch_module_entries) {
+  const PatchModuleEntriesValue eff_pme = EffectivePatchModuleEntries(module);
+  if (eff_pme) {
     size_t entry_offset = (size_t)address - module->min_address;
     module->entry_offsets.insert(entry_offset);
   }
@@ -1275,7 +1320,7 @@ bool TinyInst::TryExecuteInstrumented(char *address) {
   size_t translated_address = GetTranslatedAddress(module, (size_t)address);
 
 #if defined(WIN32) || defined(_WIN32) || defined(__WIN32)
-  if ((patch_module_entries & PatchModuleEntriesValue::DATA) &&
+  if ((eff_pme & PatchModuleEntriesValue::DATA) &&
       !HasEdgeInstrumentation() &&
       module->data_ptr_slots_ready) {
     uint32_t entry_rva = (uint32_t)((size_t)address - module->min_address);
@@ -1622,14 +1667,15 @@ void TinyInst::InstrumentModule(ModuleInfo *module) {
   OnModuleInstrumented(module);
 
 #if defined(WIN32) || defined(_WIN32) || defined(__WIN32)
-  if ((patch_module_entries & PatchModuleEntriesValue::DATA) &&
+  const PatchModuleEntriesValue eff_pme = EffectivePatchModuleEntries(module);
+  if ((eff_pme & PatchModuleEntriesValue::DATA) &&
       !HasEdgeInstrumentation() &&
       !module->data_ptr_slots_ready) {
     module->data_ptr_slots_ready = IndexModuleDataPointers(
         module->min_address, module->max_address,
         module->executable_ranges, &module->data_ptr_slots);
   }
-  if ((patch_module_entries & PatchModuleEntriesValue::DATA) &&
+  if ((eff_pme & PatchModuleEntriesValue::DATA) &&
       !HasEdgeInstrumentation()) {
     IndexExternalModuleIATs(
         module->min_address, module->max_address,
@@ -1637,7 +1683,7 @@ void TinyInst::InstrumentModule(ModuleInfo *module) {
   }
 #endif
 
-  if (patch_module_entries) PatchModuleEntries(module);
+  if (EffectivePatchModuleEntries(module)) PatchModuleEntries(module);
 
   // Pre-translate and pre-populate global jumptables for previously seen
   // intra-module indirect targets to eliminate INT3 storms after restarts.
@@ -1699,7 +1745,8 @@ void TinyInst::PatchPointersLocalT(char* buf, size_t size, std::unordered_map<si
 }
 
 void TinyInst::PatchModuleEntries(ModuleInfo* module) {
-  if (!patch_module_entries) return;
+  const PatchModuleEntriesValue eff_pme = EffectivePatchModuleEntries(module);
+  if (!eff_pme) return;
 
   if (module->entry_offsets.empty()) return;
 
@@ -1729,7 +1776,7 @@ void TinyInst::PatchModuleEntries(ModuleInfo* module) {
   // since at this point, we already read the code and the target can't
   // execute it anymore, patching the entire library in the remote
   // process is equivalent to patching data only
-  if (patch_module_entries & PatchModuleEntriesValue::DATA) {
+  if (eff_pme & PatchModuleEntriesValue::DATA) {
     if (module->data_ptr_slots_ready) {
       for (const auto& kv : search_replace) {
         uint32_t entry_rva = (uint32_t)(kv.first - module->min_address);
@@ -1764,12 +1811,12 @@ void TinyInst::PatchModuleEntries(ModuleInfo* module) {
   }
 
 #elif defined(__APPLE__)
-  if (patch_module_entries & PatchModuleEntriesValue::DATA) {
+  if (eff_pme & PatchModuleEntriesValue::DATA) {
     PatchPointersRemote(module->module_header,search_replace);
   }
 #endif
 
-  if (patch_module_entries & PatchModuleEntriesValue::CODE) {
+  if (eff_pme & PatchModuleEntriesValue::CODE) {
     // we need to patch the local copy as the code has been
     // copied to TinyInst process alredy
     for (AddressRange& range : module->executable_ranges) {
@@ -1846,6 +1893,7 @@ void TinyInst::OnModuleLoaded(void *module, char *module_name) {
              !HasEdgeInstrumentation()) {
     for (ModuleInfo *im : instrumented_modules) {
       if (!im->instrumented || !im->max_address) continue;
+      if (!(EffectivePatchModuleEntries(im) & PatchModuleEntriesValue::DATA)) continue;
       std::unordered_map<uint32_t, std::vector<size_t>> new_slots;
       IndexSingleExternalModuleIAT(module, im->min_address, im->max_address,
                                    im->executable_ranges, &new_slots, &im->ext_delay_ranges);
@@ -2127,6 +2175,7 @@ void TinyInst::Init(int argc, char **argv) {
 #endif
   option = GetOption("-patch_module_entries", argc, argv);
   if (option) {
+    patch_module_entries_explicit = true;
     if (strcmp(option, "off") == 0)
       patch_module_entries = PatchModuleEntriesValue::OFF;
     else if (strcmp(option, "data") == 0)

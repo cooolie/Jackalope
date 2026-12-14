@@ -1,0 +1,11 @@
+From: a@example.test
+To: b@example.test
+Subject: UU
+MIME-Version: 1.0
+Content-Type: application/octet-stream; name="hello.txt"
+Content-Transfer-Encoding: x-uuencode
+
+begin 644 hello.txt
+,2&5L;&\@555E;F-O9&4A"@``
+`
+end

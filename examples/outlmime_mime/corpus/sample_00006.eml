@@ -1,0 +1,20 @@
+From: a@example.test
+To: b@example.test
+Subject: TNEF
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="tnef_bnd"
+
+--tnef_bnd
+Content-Type: text/plain
+
+Body
+--tnef_bnd
+Content-Type: application/ms-tnef; name="winmail.dat"
+Content-Transfer-Encoding: base64
+
+eJ8+IjQSAQaQCAAEAAAAAAABAAEAAQeQBgAIAAAA5AQAAAAAAADoAAEIgAcACQAAAElQTS5Ob3Rl
+AKoCAQSAAQATAAAAVE5FRiBDbGVhbiBTdWJqZWN0ACAGAQOQBgAYAAAAAQAAAB8ANwABAAAABgAA
+AEgAaQAAAAAADwECApAGAA4AAAABAAAAAAAAAAAAAAAAAAEAAhCAAQAIAAAAZG9jLnR4dADEAgIP
+gAYAGAAAAEhlbGxvIFRORUYgYXR0YWNobWVudCENCsIH
+
+--tnef_bnd--

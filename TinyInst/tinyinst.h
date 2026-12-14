@@ -87,6 +87,12 @@ public:
     instrumentation_disabled = true;
   }
 
+  bool ConsumeInstrumentationRecovery() {
+    bool v = instrumentation_recovered_on_crash;
+    instrumentation_recovered_on_crash = false;
+    return v;
+  }
+
 protected:
 
   enum IndirectInstrumentation {
@@ -269,6 +275,9 @@ private:
   bool full_address_map;
 
   PatchModuleEntriesValue patch_module_entries;
+  bool patch_module_entries_explicit = false;
+  bool instrumentation_recovered_on_crash = false;
+  PatchModuleEntriesValue EffectivePatchModuleEntries(const ModuleInfo *module) const;
 
   std::list<Hook *> hooks;
   std::unordered_map<uint64_t, Hook *> resolved_hooks;
@@ -482,6 +491,8 @@ class ModuleInfo {
   std::unordered_map<uint32_t, std::vector<size_t>> ext_iat_slots;
   std::vector<std::pair<size_t, size_t>> ext_delay_ranges;
   bool data_ptr_slots_ready = false;
+  bool disable_patch_module_entries = false;
+  uint32_t patched_entry_crash_count = 0;
 
   UnwindData *unwind_data;
   

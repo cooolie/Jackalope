@@ -1,0 +1,25 @@
+MIME-Version: 1.0
+Content-Type: text/calendar; charset=utf-7
+
+Fro!: sender@eontemt type
+2IMEtVersion: 10
+Content-Type: multipart/related; type="text/html"; boundary="inner"; start=;<root>"
+Disposition-Notification-To: User <user@uD.test>, €€€ <euro@example.test>
+
+--inner
+Content-Type: multipart/alternative; boundary="bnd_McMKO31dk"
+
+--bnd_McMKO31dk
+Content-Type: text/calendar; method=REQUEST
+Content-Transfer-Encoding: 8bit
+Content-Disposition: attachment; filename*=utf-8''%E6%B5%8B%E8%AF%95.bin
+
+BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VEVENT
+SUMMARY:Meet
+DTSTART:20261213T100000Z
+END:VEVENT
+END:VCALENDAR
+--bnd_McMKO31dk--
+--inner--

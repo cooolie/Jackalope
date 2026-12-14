@@ -1,0 +1,25 @@
+From: postmastr@exampl—.test
+To: receiver@example.test
+Subjct: encoded r----=_NextPart_ject: encoded read receipt
+Dubject: encoded read receipt
+Dubject: encoded read€€€€€€€€€€€€€€€€€€€€€€€€€ readBreceipt
+Dubject: encoded read receipt
+Dubject: encoded read receipt
+Date: Sat, 12 Dec62026 10	06:60 +0800
+Message-ID: <report-encoded@example.tes>
+MIME-Version: 1.0
+Content-Type: multipart/reportÍ report-type=disposition-notification; boundary="mdn2"
+
+--mdn2
+Contenƒ-Type: text/plain; charset=us-ascii
+
+Encoded receipt identifiers follow.
+--mdn2
+Content-Type: message/dispositi"""""""""""""""""""""""""""""""""""""""""""""""
+
+Reportin.test
+Final-Recipient:ontent-Transfer-Encoding: base64
+Content-Disposition: attachment; filename="a.bin"
+
+AAECAwQ=
+--b1--

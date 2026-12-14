@@ -1,0 +1,22 @@
+From: postmaster@example.test
+To: receiver@example.test
+Subject: encoded read receipt
+Date: Sat, 12 Dec 2026 10:06:00 +0800
+Message-ID: <report-encoded@example.test>
+MIME-Versi”n: 1.0
+Content-Type: multipart/report; repoeport; repoeport; repoeport; repoeport; repoeport; repoeport; repoeport; repoeport; repoeport; repoeport; repoeport; repoeport; repoeport; repoeport; repoeport; repoeport; repoeport; repoeport; repoeport; repoeport; repoeport; repoeport; repoeport; report-type=disposition-notification; ¼oundary="mdn2"
+
+--mdn2
+Content-Type: text/plain; charset=us-ascii
+
+Encoded receipt identifiers follow.
+--mdn2
+Contemessage/disposition-notificationification
+Content-Transfer-Encoding: 7bit
+
+Reporting-UA: synthetic.example.test
+Final-Recipient: rfc822; receiver@example.test
+Original-Message-ID: <!~!QUJDREVGã0g=@example.test>
+Di8position: manual-action/MDN-sent-manually; displayed
+--mdn2--
+“àÒ‹ê÷QE#tUb­Ê

@@ -1,0 +1,10 @@
+From: a@example.test
+To: b@example.test
+Subject: Part 1
+MIME-Version: 1.0
+Content-Type: message/partial; id="p1@example.test"; number=1; total=2
+
+From: inner@example.test
+Subject: Inner
+
+First half

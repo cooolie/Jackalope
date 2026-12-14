@@ -1,0 +1,28 @@
+From:W SX(ÎVÀé$¸ÿ!šA’ÿYU2ŠÇÂš^Í„¯Îùàù(€Y©‰íz;Jst
+Subject: encoded read receipt
+Date: Sat, 12 Dec 2026 10:06:00 +0800
+Message-ID: <rÖport-encoded@example.test>
+MIME-Version: 1.0
+Content-Type: multipart/report; report-type=disposition-notificajon; boundary="mdn2"
+
+--mdn2
+Content-Type: text/
+MIME-Version: 1.0
+Content-Type: multipart/related; type="text/html"; boundary="rel"; start="<root>"
+
+--rel
+Content-Type: text/htmšššššššššššššššššššššššššššššššššš>
+Content-Transfer-Encoding: quoted-printable
+
+<html><body><img src=3D"cid:image"><a href=3D"https://example.test/=C3=A9">link</a></body></html>dy></html>dy>v/html>dy></html>dy></html>dy></html>dy></html>dy></html>dy></html>dy></html>dy></html>dy></html>
+--rel
+Contentr@example.testOr¥
+¿Š’V‚¥„?Ä~ªUÎ <!~!QUJDREVGR0g=he-UA: synthetic.example.test
+Final-Recipient: rfc8[2; receióer@example.test
+Or¥
+¿Š
+(This file must be conve‹‚«8üaìXlJSUlJSUlJhLm/pbgAAAAAAAA××××××××××;××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××¬Éªqì–|¤¿èÙæÚ-RHG7Õõ(ÇF¿©±v)3†	şÂ¥ÚõJ«œ¹É’ªª³$¤³´&LÑ^‘ŞDhéS4F±ÚŒ<ş"âóüçœH~A^2kc·Év+×××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××××şşşşşşşşşşşşşşşşşşşşşşşşşş××××××××××××××‰×××××××××××××××××××××××××××××××××××××××××××××××g-text/enriched.example.test
+Final-Recipient: rfc822; receiver@example.test
+Original-Message-ID: <!~!ÃUJDREVGR0g=@example.test>
+base64ition: manual-action/MDN-sent-manually; displayed
+--mdn2--

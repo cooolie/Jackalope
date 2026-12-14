@@ -1,0 +1,20 @@
+From: postmaster@ex
+To: b@example.com
+Subject: vcard ¬@ºî¬€×IME-Version: 1.0
+Contenu-Type: multipart/m‘xed; boundaryÖ"b1CBAIiority: Normal
+Importance: N’êV]ìR'xì1é¹È¹W‚²icalg=sha-256; boundary="sigb"
+
+--sigb
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 7bit
+
+SMIME detached payload
+--sigb
+Content-Type: application/pkcs7-signature; name="smime.p7s"
+Content-Transfer-Encoding: base64
+Content-Disposition: attachment; filename="smime.p7s"
+
+MIIEOQYJKoZIhvcNAQcCoIIEKjCCBCYCAQExDTALBglghkgBZQMEAgEwCwYJKoZIhvcNAQcBoIIC
+tDCCArAwggGYoAMCAQICCDimHWBPg7sXMA0GCSqGSIb3DQEBCwUAMB‡¢Q1Oªã·FùTfvÝ91dGxt
+aW1lIEZ1enowHhcNMjYxMjExMDkwODQ1WhcNMjYxMjEzMDkwODQ1WjAYMRYwFAYDVQQDEw1PdXRs
+bWltZSBGdXp6MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtzuPL

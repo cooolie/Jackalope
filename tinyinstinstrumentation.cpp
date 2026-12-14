@@ -153,6 +153,12 @@ RunResult TinyInstInstrumentation::Run(int argc, char **argv, uint32_t init_time
     status = instrumentation->Continue(timeout);
   }
 
+  if (status == DEBUGGER_CRASHED && instrumentation->ConsumeInstrumentationRecovery()) {
+    instrumentation->Kill();
+    cur_iteration = 0;
+    return Run(argc, argv, init_timeout, timeout);
+  }
+
   switch (status) {
   case DEBUGGER_CRASHED:
     ret = CRASH;

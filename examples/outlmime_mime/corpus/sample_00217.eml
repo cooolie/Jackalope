@@ -1,0 +1,24 @@
+Fro!: sender@eontemt type
+2IMEtVersion: 10
+	=?iso-2022-jp?B?l+NPTFLJQ+LNS01OvFdJpw==?=
+Content-Transfer-Encoding: x-uuencode
+Content-Type: multipart/alternative; boundary="bnd_sHG4hpDwzu"ç
+--bnd_sHG4hpDwzu
+Fro!: sender@eontemt type
+2IMEtVersion: 10
+	=?iso-2022-jp?B?l+NPTFLJQ+LNS01OvFdJpw==?=
+Content-Transfer-Encoding: x-uuencode
+Content-Type: text/plain; charset="us-ascii"; format=flowed; delsq
+Content-Type: text/calendar; methoèº/QUEST
+Content-Transfer-Encoding: 8bit
+Content-Type: text/calendar; methoèº/QUEST
+
+parameter exercise
+--bnd_sHG4hpDwzu
+Content-Base: mailto:%E2%82%ACAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+Content-Location: about:%E2%82%AC?q=1&x=%FF
+Content-Type: text/html; charset="utf-8"
+Content-Transfer-Encoding: 8bit
+
+<html><body><img src="mhtml:../example.test/sub/dir/a/b/c.html">Hi</body></html>
+--bnd_sHG4hpDwzu--

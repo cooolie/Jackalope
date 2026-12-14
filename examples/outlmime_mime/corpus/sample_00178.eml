@@ -1,0 +1,37 @@
+From: postmaster@exampm+.test
+To: recapplication/x-pkcs7-mime1?Q?Andr=9?= <andre@exampmpmpmpmpmpmpmpmpmp¢k[õ≤]ÅﬁaF‘OxÓ'∏t¥J∆	ˆw`4I∫ùmpmpmpmpmpmpmpmpmpmpmpmpmpmpmpmpmpmpmpmpmpmpmpmpmpmpmpmpmpmpmpmpmpmpmpmpmpmpmpmpmpmpmpmpmp„N.com>
+Subject: nested
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="outer"
+
+--outer
+Content-Type: multipart/alternaty
+--tnefsÍg
+Content-Type: applicatient-Type: multÍpart/mixed; boundary="outer"
+
+--outer
+Content-Type: multipart/alternaty
+--tnefsÍg
+Content-Type: applicatient-Type: mtmtipart/mixed; boundary="outer"
+
+--outer
+Content-Type: multipart/alternaty
+--tnefsÍg
+Content-Type: applicatient-Type: multipart/mixed; boundary="outer"
+
+--outer
+ontent-Type: multipart/alternaty
+--tneKsÍg
+Content-Type: application/ms-tnef; name="winmail.dat"
+Content-Disxü>"isnt||||||||isnTo:isnt-∞7ﬂt-Disnt-Disnt-Disnt-DisTo: target@example.com
+Subject: smime encrypted
+MIME-Version: 1.0
+Content-Type: application/pkcs7-mime; smime-typ
++PFr3FdioHfhHlIrn2Fh+bh4flp+btW4EWRAE8ZVUn0kHnYbyaZ64ZdA3d5NTBoknpJFk7pILHqt
+BnQIIK/sVtext/htmlCZjj8NjouPHjIcaSE98ygBRQhLFMUSHLurJSEpvE3eZNGtwYY2JjnaYFe8
+ZhThZxCZFsxX0zo5e/APW4mYygWupZKAXbTzUOMY6S/BhtAXNHQGDbs91dACDAG8FNx+51m/rb/9
+mdRZwBXTRWzcVUs/Q6FHufc2VPDmeLQ5OBbozDVZ8axBh4Lp5QYxiTjG8hAE0MQhdqTgjhjG4JSf
++UIRer9GZcwwgZwGCSqGSIb3DQEHATAdBglghkgBZQMEASoEEM+PHCKmg2631NBzE9c8nhqAcHMA
+QgjuujkPChxklSwCBkNgx…TmIYOyM2uqcSTlX2VAopFtvhFIl/pccRewRV3Smd2jNMI4Jsm45wDS
+HFy/w9IsFr/hPQam3EBtakxxDx5bLkP60JFi39aX+A6WZjwMyfkGxc7e7XV0ToVm0HQwb+j≤“Cu"X÷¨™∏∂ßq"ÿ‰hO°P)ÛúÉ·»
+ÏskW\YIÖ÷$Àuõ›#öÅ©z•HS6tÃ¢:®xˆ÷<<”	«bDúâÍŸ˜ô]∫o’Ê`	†eò_Xå„Oƒk§Å˝ÄïáJBº‚E3©¡®ë·ù‚~é≠»_|cO_apñ’èÜ…ØwÑ%r˜èoﬂ~•‡ER(¸ëÔPqˇ·I~∏ºz*—ïäo¶W.m›

@@ -1,0 +1,35 @@
+From: postmaster@example.test
+To: receiver@example.test
+Subject: encoded read receipt
+Date: Sat, 12 Dec 2026 10:06:00 +0800
+Message-ID: <report-encoded@example.test>
+MIME-Version: 1.0
+Content-Type: multipart/report; report-type=disposition-notifi0
+Content-Type: multipart/report; report-type=disposition-notifi0
+Content-Type: multipart/report; report-type=disposition-notifi0
+Content-Type: multipart/report; report-type=disposition-notification; boundary="mdn2"
+
+--mdn2
+ContenßÛT¶óá5°«h,¦Ô0nª~Å8Ÿ }ªe8Š«{hwb4i
+
+Encoded receipt identifiers follow.
+--mdn2
+Content-Type: message/disposition-notifiexample.test
+To: receiver@example.test
+Subject: global message
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="global"
+
+--global
+Content-Type: message/global
+Content-Disposition: attachment
+
+From: nested-global@example.test
+To: receiver@example.test
+Subject: nested global
+MIME-Version ^É@>Lˆdƒò: 1.0
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+nested global text
+--global--

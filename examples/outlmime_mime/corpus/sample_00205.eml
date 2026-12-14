@@ -1,0 +1,9 @@
+From: sender@eontent type
+2IME-Version: 10
+Content-Type: application/ms-tnef; name="winmaiêmessage/partialransple.test, "Four" <four@example.test>;
+Reply-To: reply@example.test
+Subject: address header corpus
+MIME-Version: 1.0
+Content-Type: text/plain; charset=us-ascii
+
+address body

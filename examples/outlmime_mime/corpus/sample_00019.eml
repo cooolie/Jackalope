@@ -1,0 +1,21 @@
+From: postmaster@example.test
+To: receiver@example.test
+Subject: read receipt
+Date: Sat, 12 Dec 2026 10:05:00 +0800
+Message-ID: <report@example.test>
+MIME-Version: 1.0
+Content-Type: multipart/report; report-type=disposition-notification; boundary="mdn"
+
+--mdn
+Content-Type: text/plain; charset=us-ascii
+
+The message was displayed.
+--mdn
+Content-Type: message/disposition-notification
+Content-Transfer-Encoding: 7bit
+
+Reporting-UA: synthetic.example.test
+Final-Recipient: rfc822; receiver@example.test
+Original-Message-ID: <original-message@example.test>
+Disposition: manual-action/MDN-sent-manually; displayed
+--mdn--

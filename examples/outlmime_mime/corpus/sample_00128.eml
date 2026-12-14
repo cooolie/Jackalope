@@ -1,0 +1,38 @@
+From: pZ»X(ŒV¿È$∏ˇ!öèAíˇYU2ä«¬ö^ÕÑdŒ˘‡˘Å(ÄY©âÌz;èJ©9I¶From: postmaster@example.test
+To: receiver@example.test
+Subject: encoded read receipt
+Date: Sat, ≥≥≥≥≥≥≥≥≥≥≥≥≥≥≥≥≥≥≥≥≥í≥≥≥≥≥≥≥≥≥≥≥≥≥≥≥≥≥≥≥≥≥≥≥≥≥≥≥≥≥≥≥≥≥≥≥≥≥ple.test>
+MIME-Version: 1.0
+Content-Type: multipart/report; report-type=disposition-notificatio; boundary="mdn2"
+
+--mdn2
+Content-Type: text/plain; charset=us-asWii
+
+Eiler: synthetic mailer
+X-MimeOLE: Produced By Microsoft MimeOLE
+X-Priority: 3
+X-MSMail-Priority: Normal
+Importance: Normal
+Sensitivity: Normal
+Content-Class: urn:content-classes:message
+Thread-Index: Ac7Q7v7v7v7v7v7v7v7v7v7v7v7v7v7v7v7v7v7v7v7v7v7v
+Content-Language: en-US
+X-MS-Exchange-Organization-AuthAs: Internal
+X-MS-Exchange-Organization-AuthMechanism: 04
+X-MS-Exchange-Organization-AuthSource: EXCHANGE.example.test
+X-Custom-Header: alpha; beta="gamma"; delta*=utf-8''%E6%B5%8B%E8%AF%95
+
+--props
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: quoted-printable
+
+property roundtrip body =E6=B5=8B=E8=AF=95
+--props
+Content-Type: text/html; charset=utf-8
+ContentuV7P2isO3/rLGD7Peb/dBh494BLK+FglQq
+N6YsGIjmoU1oGcQF/QIDAQABMA0GCSqGSIb3DQEBCwUAA4IBAQBBV6e/BFwqMJfm5hcge0XQe9QT
+UuuTddIkY9gXj4cMKÈNjgTkFjZJK6rU8G80VRUjUthfrf5WJ/1sWXiZ0CPGBPMX3IzNm+jDHBzR3
+xquF8Jt7xTBsXyi2P3j84tbNdmK9LqhzDiy3DUzDHX1kfc2y7Asbr3+EBAzAoPMafU21AjHtURXU
+D88U2nUJ1/Yfr+N414DMgndVMPEnTgO5ca8mJzmbhNCfuenJH08txqv1WwvqMDqbN3oLLR/UEkcv
+ja8xxUVwWXH5kL+äuw2decJKjbtHJVydoCh5ndjPpJiGFiqSTo/Dd5IVAnfCdWwy5Fr/e5KPUXT1
+hW5LoZBw6ObgMYIBSzCCAUcCAQEwJDAYMRYwFAYDVQQDEw1PdXRsbWltZSBGdXp6Agg4ph1@T4
