@@ -22,6 +22,7 @@ limitations under the License.
 #include "mutators/grammar/grammarmutator.h"
 #include "mutators/grammar/grammarminimizer.h"
 #include "mutators/metafile/jackalope_metafile_mutator.h"
+#include "mutators/xbase/jackalope_xbase_mutator.h"
 
 
 class BinaryFuzzer : public Fuzzer {
@@ -240,6 +241,56 @@ Minimizer* MetafileFuzzer::CreateMinimizer(int argc, char** argv, ThreadContext*
   return new metafile::JackalopeMetafileMinimizer(static_cast<size_t>(max_sample_size));
 }
 
+class XBaseFuzzer : public Fuzzer {
+protected:
+  Mutator* CreateMutator(int argc, char** argv, ThreadContext* tc) override;
+  Minimizer* CreateMinimizer(int argc, char** argv, ThreadContext* tc) override;
+};
+
+Mutator* XBaseFuzzer::CreateMutator(int argc, char** argv, ThreadContext* tc) {
+  bool xbase_only = GetBinaryOption("-xbase_only", argc, argv, false);
+  int max_steps = GetIntOption("-xbase_max_steps", argc, argv, 4);
+  if (max_steps < 1) max_steps = 1;
+  bool full_fixup = GetBinaryOption("-xbase_full_fixup", argc, argv, false);
+  bool valid_only = GetBinaryOption("-xbase_valid_only", argc, argv, false);
+  int crossover_pct = GetIntOption("-xbase_crossover_pct", argc, argv, 25);
+  if (crossover_pct < 0) crossover_pct = 0;
+  if (crossover_pct > 100) crossover_pct = 100;
+  int nrounds = GetIntOption("-nrounds", argc, argv,
+      GetIntOption("-iterations_per_round", argc, argv, 1000));
+  if (nrounds < 1) nrounds = 1;
+  int max_sample_size = GetIntOption("-max_sample_size", argc, argv, 1 << 20);
+  if (max_sample_size < 1024) max_sample_size = 1024;
+
+  xbase::MutateOptions opts;
+  opts.max_size = static_cast<size_t>(max_sample_size);
+  opts.min_steps = 1;
+  opts.max_steps = static_cast<uint32_t>(max_steps);
+  opts.fixup = (full_fixup || valid_only)
+      ? xbase::FixupMode::Full
+      : xbase::FixupMode::Random;
+  opts.allow_invalid = !valid_only;
+
+  auto* xb_mutator = new xbase::JackalopeXBaseMutator(
+      opts, static_cast<uint32_t>(crossover_pct), 0);
+
+  if (xbase_only) {
+    return new NRoundMutator(xb_mutator, static_cast<size_t>(nrounds));
+  }
+
+  PSelectMutator* pselect = new PSelectMutator();
+  pselect->AddMutator(xb_mutator, 0.85);
+  pselect->AddMutator(new ByteFlipMutator(), 0.08);
+  pselect->AddMutator(new InterestingValueMutator(true), 0.07);
+  return new NRoundMutator(pselect, static_cast<size_t>(nrounds));
+}
+
+Minimizer* XBaseFuzzer::CreateMinimizer(int argc, char** argv, ThreadContext* tc) {
+  int max_sample_size = GetIntOption("-max_sample_size", argc, argv, 1 << 20);
+  if (max_sample_size < 1024) max_sample_size = 1024;
+  return new xbase::JackalopeXBaseMinimizer(static_cast<size_t>(max_sample_size));
+}
+
 int main(int argc, char **argv)
 {
   Fuzzer* fuzzer;
@@ -251,13 +302,45 @@ int main(int argc, char **argv)
   }
 
   grammar = GetOption("-grammar", argc, argv);
+  bool is_xbase = false;
   if (grammar) {
     fuzzer = new GrammarFuzzer(grammar);
   } else if (GetBinaryOption("-metafile", argc, argv, false) ||
              GetBinaryOption("-metafile_only", argc, argv, false)) {
     fuzzer = new MetafileFuzzer();
+  } else if (GetBinaryOption("-xbase", argc, argv, false) ||
+             GetBinaryOption("-xbase_only", argc, argv, false)) {
+    fuzzer = new XBaseFuzzer();
+    is_xbase = true;
   } else {
     fuzzer = new BinaryFuzzer();
+  }
+
+  if (is_xbase) {
+    // Default -fast_loop false for heavy ODBC/ACE targets unless user explicitly sets -fast_loop
+    bool has_fast_loop = false;
+    int dash_idx = argc;
+    for (int i = 1; i < argc; ++i) {
+      if (strcmp(argv[i], "--") == 0) {
+        dash_idx = i;
+        break;
+      }
+      if (strcmp(argv[i], "-fast_loop") == 0) {
+        has_fast_loop = true;
+      }
+    }
+    if (!has_fast_loop) {
+      std::vector<char*> new_argv;
+      new_argv.reserve(static_cast<size_t>(argc) + 2);
+      for (int i = 0; i < dash_idx; ++i) new_argv.push_back(argv[i]);
+      static char kFastLoopFlag[] = "-fast_loop";
+      static char kFastLoopFalse[] = "false";
+      new_argv.push_back(kFastLoopFlag);
+      new_argv.push_back(kFastLoopFalse);
+      for (int i = dash_idx; i < argc; ++i) new_argv.push_back(argv[i]);
+      fuzzer->Run(static_cast<int>(new_argv.size()), new_argv.data());
+      return 0;
+    }
   }
 
   fuzzer->Run(argc, argv);

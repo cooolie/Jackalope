@@ -108,6 +108,9 @@ add_library(fuzzerlib STATIC
   mutators/metafile/metafile_fuzz_emf.cpp
   mutators/metafile/metafile_fuzz_mutator.cpp
   mutators/metafile/jackalope_metafile_mutator.h
+  mutators/xbase/xbase_fuzz_mutator.h
+  mutators/xbase/xbase_fuzz_mutator.cpp
+  mutators/xbase/jackalope_xbase_mutator.h
   ${platform_specific_sources}
   )
   
