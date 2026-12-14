@@ -2268,9 +2268,7 @@ DebuggerStatus Debugger::FastLoopWait(uint32_t timeout) {
     }
 
   }
-  if (!killing) {
-    CleanupProcessHandles();
-  }
+  CleanupProcessHandles();
   return DEBUGGER_PROCESS_EXIT;
 }
 
