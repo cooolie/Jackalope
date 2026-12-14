@@ -1259,11 +1259,17 @@ extern "C" __declspec(dllexport) __declspec(noinline) void fuzz(const char *name
   //     CMimeLineWrapEncoder sub_1800888C0 via body line wrapping & TNEF encapsulation!)
   if (pConv) {
     if (has_real_msg && payload_size > 0 && ((h & 3u) == 0u || has_bundle)) {
-      // Inject sample-derived PR_TNEF_CORRELATION_KEY (0x007F0102) onto real IMessage
+      // Inject sample-derived PR_TNEF_CORRELATION_KEY (0x007F0102) onto real IMessage.
+      // Null-terminate so outlmime!lstrlenA does not hit a PageHeap guard page
+      // (which lstrlenA catches via SEH natively, but TinyInst intercepts first-chance).
+      BYTE corr_buf[65];
+      ULONG copy_len = std::min<ULONG>(payload_size, 64u);
+      memcpy(corr_buf, payload, copy_len);
+      corr_buf[copy_len] = 0;
       MapiSPropValue corr = {};
       corr.ulPropTag = kPrTnefCorrelationKey;
-      corr.Value.bin.cb = std::min<ULONG>(payload_size, 64u);
-      corr.Value.bin.lpb = const_cast<BYTE *>(payload);
+      corr.Value.bin.cb = copy_len + 1u;
+      corr.Value.bin.lpb = corr_buf;
       real_msg.set_prop(corr);
     }
 
