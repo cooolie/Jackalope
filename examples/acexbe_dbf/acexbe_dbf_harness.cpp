@@ -85,12 +85,14 @@ static std::wstring g_conn_db3;
 static fs::path g_scratch_root;
 static fs::path g_scratch_db5;
 static fs::path g_scratch_db3;
+static fs::path g_scratch_dao_db5;
+static fs::path g_scratch_dao_db3;
 
-// Hard 512 KB cap + per-iteration I/O op budget on ACEXBE.DLL so B-tree split/cycle loops
-// fail cleanly in milliseconds instead of burning a full timeout + 8.5s ODBC cold restart.
+// Hard 512 KB cap + generous per-iteration I/O op budget on ACEXBE.DLL so B-tree split/cycle loops
+// fail cleanly without perturbing normal multi-query ODBC+DAO runs.
 static constexpr LONGLONG kMaxXBaseFileBytes = 512LL * 1024LL;
-static constexpr uint32_t kMaxFuzzWriteSeekOps = 4096u;
-static constexpr uint32_t kMaxFuzzReadOps = 8192u;
+static constexpr uint32_t kMaxFuzzWriteSeekOps = 16384u;
+static constexpr uint32_t kMaxFuzzReadOps = 32768u;
 
 static bool g_in_fuzz = false;
 static uint32_t g_fuzz_write_seek_ops = 0;
@@ -308,6 +310,8 @@ static void clean_scratch_dir(const fs::path &dir) {
 static void clean_scratch_table_files() {
   if (!g_scratch_db5.empty()) clean_scratch_dir(g_scratch_db5);
   if (!g_scratch_db3.empty()) clean_scratch_dir(g_scratch_db3);
+  if (!g_scratch_dao_db5.empty()) clean_scratch_dir(g_scratch_dao_db5);
+  if (!g_scratch_dao_db3.empty()) clean_scratch_dir(g_scratch_dao_db3);
 }
 
 static void create_minimal_dbt(const fs::path &p) {
@@ -406,9 +410,13 @@ static bool init_odbc() {
   g_scratch_root = base_dir / sub;
   g_scratch_db5 = g_scratch_root / L"db5";
   g_scratch_db3 = g_scratch_root / L"db3";
+  g_scratch_dao_db5 = g_scratch_root / L"dao_db5";
+  g_scratch_dao_db3 = g_scratch_root / L"dao_db3";
   std::error_code ec;
   fs::create_directories(g_scratch_db5, ec);
   fs::create_directories(g_scratch_db3, ec);
+  fs::create_directories(g_scratch_dao_db5, ec);
+  fs::create_directories(g_scratch_dao_db3, ec);
 
   if (!SQL_SUCCEEDED(SQLAllocHandle(SQL_HANDLE_ENV, SQL_NULL_HANDLE, &g_henv))) {
     fprintf(stderr, "[!] SQLAllocHandle(ENV) failed\n");
@@ -799,13 +807,15 @@ static void exercise_dao_cursor(const fs::path &dir, bool is_db3, const uint8_t 
   DatabasePtr db = nullptr;
   RecordsetPtr rs = nullptr;
   try {
-    _bstr_t conn = is_db3 ? L"dBase III;" : L"dBase 5.0;";
-    db = g_dao_engine->OpenDatabase(_bstr_t(dir.c_str()), _variant_t(false), _variant_t(false), conn);
+    _bstr_t conn = is_db3 ? L"dBase III" : L"dBase 5.0";
+    if (g_diag) { printf("[Diag] DAO: OpenDatabase(%ls)\n", static_cast<const wchar_t *>(conn)); fflush(stdout); }
+    db = g_dao_engine->OpenDatabase(_bstr_t(dir.c_str()), VARIANT_FALSE, VARIANT_FALSE, conn);
     if (db == nullptr) return;
 
     // Discover index names from TableDef before opening table-type recordset
     std::wstring first_idx;
     try {
+      if (g_diag) { printf("[Diag] DAO: TableDefs[FTBL]\n"); fflush(stdout); }
       auto td = db->TableDefs->Item[_variant_t(L"FTBL")];
       if (td != nullptr && td->Indexes != nullptr && td->Indexes->Count > 0) {
         first_idx = static_cast<const wchar_t *>(td->Indexes->Item[_variant_t(0L)]->Name);
@@ -813,12 +823,12 @@ static void exercise_dao_cursor(const fs::path &dir, bool is_db3, const uint8_t 
     } catch (const _com_error &) {
     }
 
-    // Open table-type recordset (dbOpenTable = 1) to exercise direct ISAM Index/Seek/Edit/AddNew/Delete
-    try {
-      rs = db->OpenRecordset(_bstr_t(L"FTBL"), _variant_t(static_cast<long>(dbOpenTable)));
-    } catch (const _com_error &) {
-      rs = db->OpenRecordset(_bstr_t(L"FTBL"), _variant_t(static_cast<long>(dbOpenDynaset)));
-    }
+    // Open dynaset recordset first (avoids known ACEDAO.DLL+0x48803 crash on dbOpenTable with malformed NDX)
+    if (g_diag) { printf("[Diag] DAO: OpenRecordset(SELECT * FROM [FTBL], idx=%ls)\n", first_idx.c_str()); fflush(stdout); }
+    rs = db->OpenRecordset(_bstr_t(L"SELECT * FROM [FTBL]"),
+                           _variant_t(static_cast<long>(dbOpenDynaset)),
+                           _variant_t(0L),
+                           _variant_t(static_cast<long>(dbOptimistic)));
     if (rs == nullptr) {
       db->Close();
       return;
@@ -952,22 +962,67 @@ static DWORD seh_fuzz_filter(DWORD code) {
   }
 }
 
+static bool materialize_sample_to_dir(const fs::path &dir, const uint8_t *buf, uint32_t sample_size,
+                                    bool has_bundle, const AxbBundleHeader &hdr) {
+  clean_scratch_dir(dir);
+  const fs::path dbf_path = dir / L"FTBL.DBF";
+  const fs::path dbt_path = dir / L"FTBL.DBT";
+  const fs::path mdx_path = dir / L"FTBL.MDX";
+  const fs::path ndx_path = dir / L"FIDX.NDX";
+  const fs::path inf_path = dir / L"FTBL.INF";
+
+  if (has_bundle) {
+    size_t off = sizeof(AxbBundleHeader);
+    auto take_slice = [&](uint32_t sz, const fs::path &dst) -> bool {
+      if (sz == 0 || off >= sample_size) return false;
+      size_t avail = std::min<size_t>(sz, sample_size - off);
+      bool ok = write_bytes_file(dst, buf + off, avail);
+      off += avail;
+      return ok;
+    };
+
+    if (!take_slice(hdr.dbf_size, dbf_path)) return false;
+    bool wrote_dbt = take_slice(hdr.dbt_size, dbt_path);
+    take_slice(hdr.mdx_size, mdx_path);
+    bool wrote_ndx = take_slice(hdr.ndx_size, ndx_path);
+    bool wrote_inf = take_slice(hdr.inf_size, inf_path);
+
+    if (!wrote_dbt && dbf_needs_memo_file(buf + sizeof(AxbBundleHeader),
+                                          std::min<size_t>(hdr.dbf_size, sample_size - sizeof(AxbBundleHeader)))) {
+      create_minimal_dbt(dbt_path);
+    }
+    if (wrote_ndx && !wrote_inf) {
+      static const char kDefaultInf[] = "[dbase]\r\nNDX=FIDX.NDX\r\n";
+      write_bytes_file(inf_path, reinterpret_cast<const uint8_t *>(kDefaultInf), sizeof(kDefaultInf) - 1);
+    }
+    return true;
+  }
+
+  if (!write_bytes_file(dbf_path, buf, sample_size)) return false;
+  if (dbf_needs_memo_file(buf, sample_size)) {
+    create_minimal_dbt(dbt_path);
+  }
+  return true;
+}
+
 static void run_exercise_seh(SQLHDBC *hdbc, const std::wstring *conn_str,
-                             const fs::path *target_dir, bool is_db3,
+                             const fs::path *odbc_dir, const fs::path *dao_dir, bool is_db3,
                              const uint8_t *sample, uint32_t sample_size,
                              bool has_index) {
   __try {
-    // Run DAO cursor/Seek/Edit/AddNew on half of iterations (and always in --diag or when indexed)
+    // 1. ODBC runs on isolated odbc_dir
+    exercise_dbf_in_scratch(*hdbc, *conn_str, sample, sample_size, has_index);
+    // 2. DAO runs on its own isolated dao_dir (unmodified copy of the mutated sample)
     const uint8_t route = (sample_size > 0) ? sample[sample_size - 1] : 0;
     if (g_enable_dao && (g_diag || has_index || (route & 1u) == 0u)) {
-      exercise_dao_cursor(*target_dir, is_db3, sample, sample_size);
+      exercise_dao_cursor(*dao_dir, is_db3, sample, sample_size);
     }
-    exercise_dbf_in_scratch(*hdbc, *conn_str, sample, sample_size, has_index);
   } __except (seh_fuzz_filter(GetExceptionCode())) {
     if (g_diag) {
       printf("[Diag] Caught non-crash SEH exception 0x%08lX (suppressed WER)\n", GetExceptionCode());
     }
   }
+  (void)odbc_dir;
 }
 
 // Exported Jackalope fuzz target function.
@@ -1016,59 +1071,34 @@ extern "C" __declspec(dllexport) __declspec(noinline) void fuzz(const char *arg)
     wants_db3 = (g_hdbc_db3 != SQL_NULL_HDBC) && (dbf_ver == 0x03u || dbf_ver == 0x83u);
   }
 
-  const fs::path &target_dir = wants_db3 ? g_scratch_db3 : g_scratch_db5;
-  clean_scratch_dir(target_dir);
-
-  const fs::path dbf_path = target_dir / L"FTBL.DBF";
-  const fs::path dbt_path = target_dir / L"FTBL.DBT";
-  const fs::path mdx_path = target_dir / L"FTBL.MDX";
-  const fs::path ndx_path = target_dir / L"FIDX.NDX";
-  const fs::path inf_path = target_dir / L"FTBL.INF";
+  const fs::path &odbc_dir = wants_db3 ? g_scratch_db3 : g_scratch_db5;
+  const fs::path &dao_dir  = wants_db3 ? g_scratch_dao_db3 : g_scratch_dao_db5;
 
   if (has_bundle) {
-    size_t off = sizeof(AxbBundleHeader);
-    auto take_slice = [&](uint32_t sz, const fs::path &dst) -> bool {
-      if (sz == 0 || off >= sample_size) return false;
-      size_t avail = std::min<size_t>(sz, sample_size - off);
-      bool ok = write_bytes_file(dst, g_sample_buf + off, avail);
-      off += avail;
-      return ok;
-    };
-
     size_t dbf_avail = std::min<size_t>(hdr.dbf_size, sample_size - sizeof(AxbBundleHeader));
     sanitize_dbf_num_records(g_sample_buf + sizeof(AxbBundleHeader), dbf_avail);
-    if (!take_slice(hdr.dbf_size, dbf_path)) return;
-    bool wrote_dbt = take_slice(hdr.dbt_size, dbt_path);
-    take_slice(hdr.mdx_size, mdx_path);
-    bool wrote_ndx = take_slice(hdr.ndx_size, ndx_path);
-    bool wrote_inf = take_slice(hdr.inf_size, inf_path);
-
-    if (!wrote_dbt && dbf_needs_memo_file(g_sample_buf + sizeof(AxbBundleHeader),
-                                          std::min<size_t>(hdr.dbf_size, sample_size - sizeof(AxbBundleHeader)))) {
-      create_minimal_dbt(dbt_path);
-    }
-    if (wrote_ndx && !wrote_inf) {
-      static const char kDefaultInf[] = "[dbase]\r\nNDX=FIDX.NDX\r\n";
-      write_bytes_file(inf_path, reinterpret_cast<const uint8_t *>(kDefaultInf), sizeof(kDefaultInf) - 1);
-    }
   } else {
     sanitize_dbf_num_records(g_sample_buf, sample_size);
-    if (!write_bytes_file(dbf_path, g_sample_buf, sample_size)) return;
-    if (dbf_needs_memo_file(g_sample_buf, sample_size)) {
-      create_minimal_dbt(dbt_path);
-    }
+  }
+
+  if (!materialize_sample_to_dir(odbc_dir, g_sample_buf, sample_size, has_bundle, hdr)) return;
+  const uint8_t route = (sample_size > 0) ? g_sample_buf[sample_size - 1] : 0;
+  const bool run_dao = g_enable_dao && (g_diag || has_index || (route & 1u) == 0u);
+  if (run_dao) {
+    materialize_sample_to_dir(dao_dir, g_sample_buf, sample_size, has_bundle, hdr);
   }
 
   g_fuzz_write_seek_ops = 0;
   g_fuzz_read_ops = 0;
   g_in_fuzz = true;
   if (wants_db3) {
-    run_exercise_seh(&g_hdbc_db3, &g_conn_db3, &target_dir, true, g_sample_buf, sample_size, has_index);
+    run_exercise_seh(&g_hdbc_db3, &g_conn_db3, &odbc_dir, &dao_dir, true, g_sample_buf, sample_size, has_index);
   } else {
-    run_exercise_seh(&g_hdbc, &g_conn_db5, &target_dir, false, g_sample_buf, sample_size, has_index);
+    run_exercise_seh(&g_hdbc, &g_conn_db5, &odbc_dir, &dao_dir, false, g_sample_buf, sample_size, has_index);
   }
   g_in_fuzz = false;
-  clean_scratch_dir(target_dir);
+  clean_scratch_dir(odbc_dir);
+  if (run_dao) clean_scratch_dir(dao_dir);
 }
 
 static std::vector<uint8_t> read_file_vec(const fs::path &p) {
