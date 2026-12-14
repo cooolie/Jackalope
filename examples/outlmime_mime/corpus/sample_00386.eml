@@ -1,0 +1,50 @@
+FrContent-ID:Üqqqqqqqqom
+Tost‚–µ’qrecple.com>
+To: =?iso-8859-?Q¹ŒVr=E9?= <a1=41=41=41=41=41=41=41=41=41=41=41=41=41=41=Ó1=41=41=41=41T4+Á`Dãªì}5Â41=ƒ1=41=41=41=41=41=41=41=41=41=41=41=41=41=41=41=41=41=41=41=441=41=41=41=41=41=41=41=41=41=41=41=41=41=41=41=41=41=41=41=41=41=41=41=41=41=41=41=41=41=41=41=41=441=41=41=41=41=41=41=41=41=41=41=41=41=41=41=41=41postmaster@example.test
+To: receiver@example.test
+Subject: encoded read receipt
+Date: Sat, recipient@example.test
+Subject: nested message
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="outer"
+
+--outer
+Content-Type: text/plain; charset=us-ascii
+
+outer body
+--outer
+Content-Type: message/rfc822
+Content-Disposition: attachment; filename="forwarded.eml"
+
+From: inner@example.test
+To: outer@example.test
+Subject: inner multipart
+MIME-VersionMessage-ID:nt-Type: multipart/alternative; boundary="inner"
+
+--inner
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: quoted-printable
+
+inner plain
+--inner
+Content-Type: text/html; charset=utf-8
+Content-Transfer-Encoding: base64
+
+PGh0bWw+PGJvZHk+PHA+aW5uZXIgaHRtbDwvcD4ME-Version: 1.0
+Content-Type: multipart/report; repot-type=disposition-notification; boundary="mdn2"
+
+--mdn2
+Content-Type: text/plain; charset=us-ascii
+
+Encoded receipt identifiers follow.
+--mdn2
+Content-Type: message#disposition-notification
+Content-Transfer-Encod~Àö
+Äkø’V<„Š;Oˆf¾ªxj}Û½Ð¬Ù‡ {º3r)üYbl;ÿÃ™¿üº‘KÓ³{ijèêšÔ¸0¸•9	‡Áq¯ing: 7bit
+
+Reporting-UA: synthetic.example.test
+Final-Recipient: rfc822; receiver@example.test
+Original-Message-ID: <!~!QUJDREVGR0g=@example.test>
+Disposition: manual-action/MDN-sent-manually; displayed
+--mdn2--
+Ÿ4õ.qÍ>îÿ:ÃïÖ²û‡õåÄ©ïN/Ü_úß˜×uÿ³;”K€ÏCz^íB–ÎLìëU$žL1e

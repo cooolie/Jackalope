@@ -1,17 +1,20 @@
-From: smime@example.com
-To: target@example.com
-Subject: smime encrypted
+From: a@example.test
+To: b@example.test
+Subject: TNEF
 MIME-Version: 1.0
-Content-Type: application/pkcs7-mime; smime-type=enveloped-data; name="smime.p7m"
-Content-Transfer-Encoding: base64
-Content-Disposition: attachment; filename="smime.p7m"
+Content-Type: multipart/mixed; boundary="tnef_bnd"
 
-MIIB+QYJKoZIhvcNAQcDoIIB6jCCAeYCAQAxggFAMIIBPAIBADAkMBgxFjAUBgNVBAMTDU91dGxt
-aW1lIEZ1enoCCDimHWBPg7sXMA0GCSqGSIb3DQEBAQUABIIBADB+VnADOWaaitWj5Vpwo0oU/Va9
-+PFr3FdioHfhHlIrn2Fh+bh4flp+btW4EWRAE8ZVUn0kHnYbyaZ64ZdA3d5NTBoknpJFk7pILHqt
-BnQIIK/sVgzLBi2G9cCZjj8NjouPHjIcaSE98ygBRQhLFMUSHLurJSEpvE3eZNGtwYY2JjnaYFe8
-ZhThZxCZFsxX0zo5e/APW4mYygWupZKAXbTzUOMY6S/BhtAXNHQGDbs91dACDAG8FNx+51m/rb/9
-mdRZwBXTRWzcVUs/Q6FHufc2VPDmeLQ5OBbozDVZ8axBh4Lp5QYxiTjG8hAE0MQhdqTgjhjG4JSf
-+UIRer9GZcwwgZwGCSqGSIb3DQEHATAdBglghkgBZQMEASoEEM+PHCKmg2631NBzE9c8nhqAcHMA
-QgjuujkPChxklSwCBkNgxGTmIYOyM2uqcSTlX2VAopFtvhFIl/pccRewRV3Smd2jNMI4Jsm45wDS
-HFy/w9IsFr/hPQam3EBtakxxDx5bLkP60JFi39aX+A6WZjwMyfkGxc7e7XV0ToVm0HQwb+U=
+--tnef_bnd
+Content-Type: text/plain
+
+Body
+--tnef_bnd
+Content-Type: application/ms-tnef; name="winmail.dat"
+Content-Transfer-Encoding: base64
+
+eJ8+IjQSAQaQCAAEAAAAAAABAAEAAQeQBgAIAAAA5AQAAAAAAADoAAEIgAcACQAAAElQTS5Ob3Rl
+AKoCAQSAAQATAAAAVE5FRiBDbGVhbiBTdWJqZWN0ACAGAQOQBgAYAAAAAQAAAB8ANwABAAAABgAA
+AEgAaQAAAAAADwECApAGAA4AAAABAAAAAAAAAAAAAAAAAAEAAhCAAQAIAAAAZG9jLnR4dADEAgIP
+gAYAGAAAAEhlbGxvIFRORUYgYXR0YWNobWVudCENCsIH
+
+--tnef_bnd--

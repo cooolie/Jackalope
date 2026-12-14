@@ -1,23 +1,26 @@
 MIME-Version: 1.0
-Content-Type: multipart/related; boundary="bnd_M_f0QSp0_TCqr"; charset="euc-jp"
-X-MS-TNEF-Correlator: 7PNNu0PYSf
+Content-Type: message/rfc822
+Disposition-Notification-To: User <user@F5glT7CHb2.test>, =?shift_jis?Q?=C3=A9=20=3D=3F=20=3D=3F?= <a@example.test>
 
---bnd_M_f0QSp0_TCqr
-MIME-Version: 1.0
-Content-Type: text/html; charset=utf-7; charset="utf-16le"
-
-Fro!: sender@eontemt type
-2IMEtVersion: 10
-Content-Type: multipart/related; type="text/html"; boundary="ent-Type: text/calendar; methinner"; start=;<root>"
+From: sender@eontemt type
+MIME-Version: 10
+Content-Type: multipart/related; type="text/html"; boundary="inner"; start; <root>"
 Disposition-Notification-To: User <user@uD.test>, â‚¬â‚¬â‚¬ <euro@example.test>
+Content-Location: #fragâ‚¬part1@cid.test
 
 --inner
 Content-Type: multipart/alternative; boundary="bnd_McMKO31dk"
 
---bnd_McMKüüüüüüüüüüüüO31dk
-Content-Type: text/calendar; method=REQUEST
+--bnd_McMKO31dk
+MIME-Version: 1.0
+Content-Type: message/rfc822
+Return-Receipt-To: group-G: a@b.test, b@c.test;
+Sensitivity: Company-Confidential
+
+Content-Type: text/calendar; method==?iso-8859-1*en?Q?=20=3D=3F=E2=82=AC?=
 Content-Transfer-Encoding: 8bit
 Content-Disposition: attachment; filename*=utf-8''%E6%B5%8B%E8%AF%95.bin
+Return-Receipt-To: â‚¬â‚¬â‚¬ <euro@example.test>, User <user@7rr.test>
 
 BEGIN:VCALENDAR
 VERSION:2.0
@@ -26,27 +29,26 @@ SUMMARY:Meet
 DTSTART:20261213T100000Z
 END:VEVENT
 END:VCALENDAR
+--bnd_McMKO31dk
+MIME-Version: 1.0
+Content-Type: message/rfc822
+In-Reply-To: <6Jd5-2si9CTd@example.test>
+
+Content-Type: multipart/related; boundary="bnd_VwP1QINkOXdGG"
+Content-Transfer-Encoding: 7bit
+
+--bnd_VwP1QINkOXdGG
+Content-Type: text/enriched
+Content-Transfer-Encoding: 7bit
+Thread-Topic: =?hz-gb-2312*en?B?gkhHTvjSTu9M?=
+
+<bold><param>test</param><underline>Hello</b</underline>old>
+--bnd_VwP1QINkOXdGG
+Content-Type: text/plain; charset="utf-16be"; format=flowed; delsp=yes
+Content-Transfer-Encoding: 8bit
+
+ > Quoted flowed line 
+Second line â‚¬
+--bnd_VwP1QINkOXdGG--
 --bnd_McMKO31dk--
 --inner--
---bnd_M_f0QSp0_TCqr
-Content-Base: https://../../part1@cid.test
-Content-Locat£on: data:text/html;base64,%2e%2e/#fraga@b
-Content-Type: multipart/mixed; boundary="bnd_REhyQwMua0b6h7"
-Content-Transfer-Encoding: 8bit
-
---bnd_REhyQwMua0b6h7
-Content-Base: https://../../part1@cid.test
-Content-Location: data:text/html;base64,%2e%2e/#fraga@b
-Content-Type: text/html; charset="utf-8"
-Content-Transfer-Encoding: 8bit
-
-<html><body><img src="data:text/html;base64,../../â‚¬a@b">Hi</body></html>
---bnd_REhyQwMua0b6h7
-Content-ID: <UQRzzg7HX@cid>
-Content-Disposition: inline; filename*0*=utf-8''%E2%82%AC; filename*1*=35EOY2ndF.bin
-Content-Type: application/octet-stream; name="OHnvNM.bin"
-Content-Transfer-Encoding: base64
-
-n3cIbpc7ydypF0+GCCXMkVBJ7l4bV9eQnK4ehYbmvyQ/+jPBDRJnut5aoQe+Cw==
---bnd_REhyQwMua0b6h7--
---bnd_M_f0QSp0_TCqr--

@@ -1,11 +1,8 @@
 From: a@example.test
 To: b@example.test
-Subject: UU
+Subject: BinHex
 MIME-Version: 1.0
-Content-Type: application/octet-stream; name="hello.txt"
-Content-Transfer-Encoding: x-uuencode
+Content-Type: application/mac-binhex40; name="test.hqx"
 
-begin 644 hello.txt
-,2&5L;&\@555E;F-O9&4A"@``
-`
-end
+(This file must be converted with BinHex 4.0)
+:#(4PFh3ZG(Kd!&4&@&4dG(Kd!!!!!!!6!!!!!+Y@3QPZ5'9i)$3Z-#"`BAPXEf&N)6XL!!!:

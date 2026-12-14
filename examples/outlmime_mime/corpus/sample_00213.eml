@@ -1,25 +1,38 @@
+From: postmaster@examplB?5byg5LiJ?=" <alice@example.test>1To: "Bob" <bob@example.test>, undisclosed-recipients:;
+Cc: carol@example.test
+Reply-To: replies@example.test
+Subject: =?utf-8?Q?property_roundtrip_=E6=B5=8B=E8=AF=95?=
+Date: Sat, 12 Dec 2026 10:00:00 +0800
+Message-ID: <�roperty-roundtrip@example.test>
 MIME-Version: 1.0
-Content-Type: text/calendar; charset=utf-7
+Content-Type: multipart/mixed; boundary="props"
+X-Mailer: synthetic mailer
+X-MimeOLE: Produced By Microsoft MimeOLE
+X-Priority: 3
+X-MSMail-Priority: Normal
+Importance: Normal
+Sensitivity: Normal
+Thread-Index: Ac7Q7v7v7v7v7v7v7v7v7v7v7v7v7v7v7v7v7v7v7v7v7v7v
+Content-Language: en-US
+X-MS-Exchange-Organization-AuthAs: Internal
+Disposition-Notification-To: =?utf-8?B?Wc6HWVm21bBIxFXI4FE=?= <a@example.test>, User <user@hgFoXfvqs.test>
 
-Fro!: sender@eontemt type
-2IMEtVersion: 10
-Content-Type: multipart/related; type="text/html"; boundary="inner"; start=;<root>"
-Disposition-Notification-To: User <user@uD.test>, €€€ <euro@example.test>
+--props
+Content-Type: message/rfc822
+Content-Transfer-Encoding: quoted-printable
 
---inner
-Content-Type: multipart/alternative; boundary="bnd_McMKO31dk"
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="tnefsig"
 
---bnd_McMKO31dk
-Content-Type: text/calendar; method=REQUEST
-Content-Transfer-Encoding: 8bit
-Content-Disposition: attachment; filename*=utf-8''%E6%B5%8B%E8%AF%95.bin
+--tnefsig
+Content-Type: text/plain; charset=us-ascii
 
-BEGIN:VCALENDAR
-VERSION:2.0
-BEGIN:VEVENT
-SUMMARY:Meet
-DTSTART:20261213T100000Z
-END:VEVENT
-END:VCALENDAR
---bnd_McMKO31dk--
---inner--
+synthetic TNEF body
+--tnefsig
+Content-Type: application/ms-tnef; name="winmail64
+Content-Disposition: attachment; filename="a.bin"
+
+AAECAwQ=
+--b1--
+--tnefsig--
+--props--

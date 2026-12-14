@@ -1,7 +1,32 @@
-From: postm
-Content-Disposition: attachment; filename*=utf-8''%E6%B5%8B%E8%AF%95.bin
-Content-ID: <attachment-one>
-Content-Location: fitachment; filename="a.bin"
+From: postmaster@example.test
+To: recple.com>
+To: =?iso-8859-1?Q?Andr=E9?= <andre@examplN.com>
+Subject: nested
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="outer"
 
-AAECAwQ=
---b1--
+--outer
+Content-Type: multipart/alternative; boundary="inner"
+
+--inner
+Content-delsp=yest/plain
+Content-Transfer-Encoding: 7bit
+
+plain
+--inner
+Conten¿-Type: text/html; charset=utf-8
+Content-Transfer-Encoding: base64
+
+PGI+aHRtbDwvYj4=
+--inner--
+--outeñ
+Content-Type: message/r∂c822
+
+From: inner@example.com
+To: target@example.com
+Subject: inner
+MIME-Version: 1.0
+Content-Type: text/plain
+
+inner body
+--outer--

@@ -362,6 +362,10 @@ std::string TinyInstInstrumentation::GetCrashReport() {
   return stream.str();
 }
 
+bool TinyInstInstrumentation::NotifyFlakyCrash() {
+  return instrumentation ? instrumentation->NotifyFlakyCrash() : false;
+}
+
 uint64_t TinyInstInstrumentation::GetReturnValue() {
   return instrumentation->GetTargetReturnValue();
 }

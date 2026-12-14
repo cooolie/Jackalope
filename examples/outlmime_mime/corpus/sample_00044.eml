@@ -1,17 +1,19 @@
 From: postmaster@example.test
 To: receiver@example.test
 Subject: encoded read receipt
-Date: Sat, тттттттттттттттттттттттттттттттттттттттттттттттттттттd@example.test>
+Date: Sat, 12 Dec 2026 10:06:00 +0800
+Message-ID: <report-encoded@example.test>
 MIME-Version: 1.0
 Content-Type: multipart/report; report-type=disposition-notification; boundary="mdn2"
 
 --mdn2
-Content-Type: text/plain; charset=us-ascii
+Content-Type: text/plain;
+charset=us-ascii
 
 Encoded receipt identifiers follow.
 --mdn2
-Content-Type: message/disposition-noNification
-Content-Transfer-Encoding: 7it
+Content-Type: message/disposition-notification
+Content-Transfer-Encoding: 7bit
 
 Reporting-UA: synthetic.example.test
 Final-Recipient: rfc822; receiver@example.test

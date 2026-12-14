@@ -1,19 +1,24 @@
-From: a@example.test
-To: b@example.test
-Subject: AppleDouble
+From: Mail Delivery Subsystem <postmaster@example.com>
+To: sender@example.com
+Subject: Delivery Status Notification (Failure)
 MIME-Version: 1.0
-Content-Type: multipart/appledouble; boundary="ad_bnd"
+Content-Type: multipart/report; report-type=delivery-status; boundary="dsn_01"
 
---ad_bnd
-Content-Type: application/applefile; name="macdoc.txt"
-Content-Transfer-Encoding: base64
+--dsn_01
+Content-Type: text/plain; charset="us-ascii"
 
-AAUWBwACAAAAAAAAAAAAAAAAAAAAAAAAAAMAAAADAAAAPgAAAAoAAAAJAAAASAAAACAAAAACAAAA
-aAAAACBtYWNkb2MudHh0VEVYVHR0eHQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSU1JDUlNSQ1JT
-UkNSU1JDUlNSQ1JTUkNSU1JDUlNSQw==
+Delivery failed permanently.
+--dsn_01
+Content-Type: message/delivery-status
 
---ad_bnd
-Content-Type: text/plain; name="macdoc.txt"
+Reporting-MTA: dns; mail.example.com
+Final-Recipient: rfc822; unknown@example.net
+Action: failed
+Status: 5.1.1
+--dsn_01
+Content-Type: text/rfc822-headers
 
-Data fork content.
---ad_bnd--
+From: sender@example.com
+To: unknown@example.net
+Subject: Original
+--dsn_01--

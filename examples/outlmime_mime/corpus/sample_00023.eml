@@ -1,35 +1,28 @@
-From: postmaster@example.test
+From: parameters@example.test
 To: receiver@example.test
-Subject: encoded read receipt
-Date: Sat, 12 Dec 2026 10:06:00 +0800
-Message-ID: <report-encoded@example.test>
+Subject: parameter corpus
 MIME-Version: 1.0
-Content-Type: multipart/report; report-type=disposition-notifi0
-Content-Type: multipart/report; report-type=disposition-notifi0
-Content-Type: multipart/report; report-type=disposition-notifi0
-Content-Type: multipart/report; report-type=disposition-notification; boundary="mdn2"
+Content-Type: multipart/mixed; boundary="params"; x-empty=""; x-token=a; x-quoted="a;b=c";
+ x-cont="first"; x-cont*=utf-8''second; x-dup=1; x-dup=2
 
---mdn2
-ContenßÛT¶óá5°«h,¦Ô0nª~Å8Ÿ }ªe8Š«{hwb4i
+--params
+Content-Type: text/plain; charset="us-ascii"; format=flowed; delsp=yes
 
-Encoded receipt identifiers follow.
---mdn2
-Content-Type: message/disposition-notifiexample.test
-To: receiver@example.test
-Subject: global message
-MIME-Version: 1.0
-Content-Type: multipart/mixed; boundary="global"
+parameter exercise
+--params
+Content-Type: application/octet-stream;
+ X-Long-Parameter="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+ name*=utf-8''%E6%B5%8B%E8%AF%95%20file.bin
+Content-Disposition: attachment; filename="a;b=c\"quoted\".bin";
+ size=64
+Content-Transfer-Encoding: base64
 
---global
-Content-Type: message/global
-Content-Disposition: attachment
+AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4v
+--params
+Content-Type: application/octet-stream; name="trail"
+Content-Disposition: attachment; filename*=iso-8859-1'en'%A3%20rates;
+ filename="fallback"; creation-date="Sat, 12 Dec 2026 09:00:00 +0000"
+Content-Transfer-Encoding: binary
 
-From: nested-global@example.test
-To: receiver@example.test
-Subject: nested global
-MIME-Version ^É@>Lˆdƒò: 1.0
-Content-Type: text/plain; charset=utf-8
-Content-Transfer-Encoding: 8bit
-
-nested global text
---global--
+raw-data
+--params--

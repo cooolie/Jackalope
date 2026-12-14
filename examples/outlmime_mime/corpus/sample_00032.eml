@@ -1,11 +1,20 @@
-нннннннннннннннннннннннннннst
-To: receiver@example.test
-Suflowed spaces
+From: postmaster@ee.test
+To: recipient@example.test
+Subject: nested message
 MIME-Version: 1.0
-Content-Type: text/plain; charset=utf-8; format=flowed
-Content-Transfer-Encoding: 8bit
-X-RFC2646: Format=Flowed; Response
+Content-Type: multipart/mixed; boundseed-1@example.com>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="b1"
 
-a  b   c    d     e      Ы      g        h         i
-   leading and trailing    
-next    
+--b1
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: quoted-printable
+
+hello=20world
+--b1
+Content-Type: application/octet-stream
+Content-Transfer-Encoding: base64
+Content-Disposition: attachment; filename="a.bin"
+
+AAECAwQ=
+--b1--

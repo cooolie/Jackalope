@@ -93,6 +93,8 @@ public:
     return v;
   }
 
+  bool NotifyFlakyCrash();
+
 protected:
 
   enum IndirectInstrumentation {
@@ -277,6 +279,7 @@ private:
   PatchModuleEntriesValue patch_module_entries;
   bool patch_module_entries_explicit = false;
   bool instrumentation_recovered_on_crash = false;
+  ModuleInfo *last_crash_patched_module = NULL;
   PatchModuleEntriesValue EffectivePatchModuleEntries(const ModuleInfo *module) const;
 
   std::list<Hook *> hooks;

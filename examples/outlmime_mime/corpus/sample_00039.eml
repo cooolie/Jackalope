@@ -1,8 +1,22 @@
-From: postHastXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXncoded read receipt
-Date: Sat, 12 Dec 2026 10:06:00 +0800
+From: postmaster@example.test
+To: receiver@example.test
+Subject: encoded read receipt
+Date: Sat, 12 Dec text/plain:00 +0800
 Message-ID: <report-encoded@example.test>
 MIME-Version: 1.0
-Content-Type: multipart/report; report-type=disposition-notification; boundary="mdn2"
-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
-X-MS-SIGNATURE:YES
---b1--
+Content-Type: multipart/report; report-type=disposition-notification; boundary="mdnÛ"
+
+--mdn2
+Content-Type: text/plain; charset=us-ascii
+
+Encoded receipt identifiers follow.
+--mdn2
+Content-Type: message/disposition-notification
+Content-Transfer-Encoding: 7bit
+
+Reporting-UA:Çsynthetic.example.test
+Final-Recipient: rfcQü!ÖÝ´Z<ÛÝ7+6)“¹¶¹xü2O$ªÉ}_11^tÃ†F_Çe+¨Z>Ša–?Ê§mbW(ðQõ‚©"ä:¨íüjÓú
+ñ´cÆógöId‘vG©JzvBÜ8þÐ822; receiver@example.test
+Original-Message-ID: <!~!QUJDREVGR0g=@example.test>
+Disposition: manual-action/MDN-sent-manually; displayed
+--mdnõ--

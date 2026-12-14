@@ -1,31 +1,10 @@
-From: =?utf-8?Q?M=C3=BCller?= <m@example.com>
-To: =?iso-8859-1?Q?Andr=E9?= <andre@example.com>
-Subject: nested
+From: a@example.test
+To: b@example.test
+Subject: Part 1
 MIME-Version: 1.0
-Content-Type: multipart/mixed; boundary="outer"
+Content-Type: message/partial; id="p1@example.test"; number=1; total=2
 
---outer
-Content-Type: multipart/alternative; boundary="inner"
+From: inner@example.test
+Subject: Inner
 
---inner
-Content-Type: text/plain
-Content-Transfer-Encoding: 7bit
-
-plain
---inner
-Content-Type: text/html; charset=utf-8
-Content-Transfer-Encoding: base64
-
-PGI+aHRtbDwvYj4=
---inner--
---outer
-Content-Type: message/rfc822
-
-From: inner@example.com
-To: target@example.com
-Subject: inner
-MIME-Version: 1.0
-Content-Type: text/plain
-
-inner body
---outer--
+First half

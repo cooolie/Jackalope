@@ -1,14 +1,19 @@
-From: a@example.com
-To: b@example.com
-Subject: vcard stack
+From: Alice <alice@example.com>
+To: Bob <bob@example.com>, "Carol" <carol@example.net>
+Subject: =?utf-8?B?5rWL6K+V?=
+Message-ID: <seed-1@example.com>
 MIME-Version: 1.0
 Content-Type: multipart/mixed; boundary="b1"
 
 --b1
-Content-Type: text/x-vcard; name="x.vcf"
-Content-Disposition: attachment; filename="x.vcf"
-Content-Transfer-Encoding: 8bit
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: quoted-printable
 
-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
-X-MS-SIGNATURE:YES
+hello=20world
+--b1
+Content-Type: application/octet-stream
+Content-Transfer-Encoding: base64
+Content-Disposition: attachment; filename="a.bin"
+
+AAECAwQ=
 --b1--

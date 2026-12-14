@@ -1,8 +1,36 @@
-From: a@example.test
-To: b@example.test
-Subject: BinHex
+From: organizer@example.com
+To: attendee@example.com
+Subject: Meeting Invite
 MIME-Version: 1.0
-Content-Type: application/mac-binhex40; name="test.hqx"
+Content-Type: multipart/alternative; boundary="cal_01"
 
-(This file must be converted with BinHex 4.0)
-:#(4PFh3ZG(Kd!&4&@&4dG(Kd!!!!!!!6!!!!!+Y@3QPZ5'9i)$3Z-#"`BAPXEf&N)6XL!!!:
+--cal_01
+Content-Type: text/plain; charset="utf-8"
+
+Meeting at 10:00 UTC.
+--cal_01
+Content-Type: text/calendar; charset="utf-8"; method=REQUEST
+Content-Transfer-Encoding: 7bit
+
+BEGIN:VCALENDAR
+METHOD:REQUEST
+PRODID:-//Test//Calendar//EN
+VERSION:2.0
+BEGIN:VTIMEZONE
+TZID:UTC
+BEGIN:STANDARD
+DTSTART:19700101T000000
+TZOFFSETFROM:+0000
+TZOFFSETTO:+0000
+END:STANDARD
+END:VTIMEZONE
+BEGIN:VEVENT
+UID:evt-001@example.com
+DTSTART:20261215T100000Z
+DTEND:20261215T110000Z
+SUMMARY:Design Review
+ORGANIZER;CN="Alice":mailto:organizer@example.com
+ATTENDEE;CN="Bob";RSVP=TRUE:mailto:attendee@example.com
+END:VEVENT
+END:VCALENDAR
+--cal_01--

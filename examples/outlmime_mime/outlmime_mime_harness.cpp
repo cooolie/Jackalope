@@ -1112,10 +1112,10 @@ static bool setup_shmem(const char *name) {
     return false;
   }
   g_shm_data = static_cast<unsigned char *>(
-      MapViewOfFile(map_file, FILE_MAP_ALL_ACCESS, 0, 0, SHM_SIZE));
+      MapViewOfFile(map_file, FILE_MAP_ALL_ACCESS, 0, 0, 0));
+  CloseHandle(map_file);
   if (!g_shm_data) {
     fprintf(stderr, "[!] MapViewOfFile failed, err=%lu\n", GetLastError());
-    CloseHandle(map_file);
     return false;
   }
   return true;

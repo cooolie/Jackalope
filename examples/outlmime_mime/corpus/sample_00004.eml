@@ -1,33 +1,17 @@
-Return-Path: <bounce@example.test>
-Received: from a.test ([127.0.0.1]) by mx.example.test with ESMTP id abc123; Sat, 12 Dec 2026 10:00:00 +0800
-Resent-From: rfrom@example.test
-Resent-To: rto@example.test
-Resent-Date: Sat, 12 Dec 2026 10:05:00 +0800
-From: from@example.test
-Sender: sender@example.test
-To: to@example.test
-Cc: cc@example.test
-Bcc: bcc@example.test
-Reply-To: reply@example.test
-In-Reply-To: <prev@example.test>
-References: <r1@example.test> <r2@example.test>
-Reply-By: Sun, 13 Dec 2026 23:59:59 +0800
-Expiry-Date: Mon, 14 Dec 2026 23:59:59 +0800
-X-Unsent: 1
-Auto-Submitted: auto-replied
-X-Priority: 1 (Highest)
-X-MSMail-Priority: High
-Importance: high
-Sensitivity: Company-Confidential
-X-MS-Has-Attach: yes
-Keywords: Alpha, Beta
-Comments: Test comment
-Accept-Language: en-US, zh-CN
-List-Unsubscribe: <mailto:unsub@example.test>
-Disposition-Notification-To: dnt@example.test
-Disposition-Notification-Options: X-REPORT-RETURN-RECEIPT=optional,true
-Subject: Full Headers
+From: "Alice" <alice@example.com>
+To: "Bob" <bob@example.com>
+Subject: Multipart Signed S/MIME
 MIME-Version: 1.0
-Content-Type: text/plain; charset=utf-8
+Content-Type: multipart/signed; protocol="application/pkcs7-signature"; micalg=sha-256; boundary="sig_bnd_01"
 
-Body.
+--sig_bnd_01
+Content-Type: text/plain; charset="utf-8"
+
+Signed message body line 1.
+--sig_bnd_01
+Content-Type: application/pkcs7-signature; name="smime.p7s"
+Content-Transfer-Encoding: base64
+Content-Disposition: attachment; filename="smime.p7s"
+
+MIAGCSqGSIb3DQEHAqCAMIACAQExCzAJBgUrDgMCGgUAMIAGCSqGSIb3DQEHAaCAJIAEgg==
+--sig_bnd_01--

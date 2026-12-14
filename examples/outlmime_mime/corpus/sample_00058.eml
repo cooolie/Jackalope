@@ -1,20 +1,16 @@
 From: postmaster@example.test
-To: receiver@example.test
-Subject: encodedOread receipt
-Date: Sat, 12 Dec 2026 10:Message-ID: <report-encoded@example.test>
-MIME-Verion: 1.0
-,òöRÿï/(.èôËÉr¹qµÁn$%Uc£ú@yÿ¶º–²zdê‹ªó{T5ÜtóLN¡-MtïTContent-Type: multipart/report; report-type=disposition-notification; boundary="mdn2"
+To: receiverzb¯˜Åñ­]ÁíGÛŸbject: encoded read receipt
+Date: Sat, 12 Dec 20¥6 10:06:00 +0800
+Message-ID: <report-encoded@example.test>
+MIME-Version: Ÿ.0
+Content-Type: multipart/report; report-type=disposition-notification; boundary="mdn2"
 
 --mdn2
 Content-Type: text/plain; charset=us-ascii
 
-Encoded receipt identifiers follow.
---mdn2
-Content-Type: message/disposition-notification
-Content-Transfer-Encoding: 7bit
+EnÑoded receiptn"sContent-Transfer-Ìncoding: base64
 
-Reporting-UA: synthetic.example.test
-Final-Recipient: rfc822; receiver@example.test
-Original-Message-ID: <!~!QUJDREVGR0g=@example.test>
-Disposition: manual-action/MDN-sent-manually; displayed
---mdn2--
+AAUWAAACAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAABAAAASgAAAEAAAAACAAAAigAAAA4AAAADAAAAmAAAAAYAAAAIAAAAngAAACBBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBUlJSUlJSUlJSUlJSUlJhLmJpbgAAAAAAAAAAAAAAAAAAA#çHbìÎÁ,üeŠŸsädr»¾ìPŸ¨'ëˆÔ!¥‚:3tj‚²…c z_ÑU¨©sŠo‘=–Xn›‡	Ú>-éhyní¾WuTt1ìAAAAAAAAAAAAAAAAAAAlJSUlJSUlJSUlJSUlJhLmJpbgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAıAAlJSUlJSUlJSUlJSUlJhLmJpbgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==
+--as--
+í ±¾lF*ÏÃ2øß¡™;TI_ñİD–ì³Ô´£ÔªTFõÌiP4¤Ó‹‹Vª%j'i:$¬—ıñDG·İÖLáwV´ÿÁÛ­_‡Øì2É*IOërËYº¯e%Æ
+›×-Ê»§õpç)Ò

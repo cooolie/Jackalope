@@ -44,6 +44,7 @@ public:
 
   std::string GetCrashName() override;
   std::string GetCrashReport() override;
+  bool NotifyFlakyCrash() override;
 
 protected:
   LiteCov * instrumentation;

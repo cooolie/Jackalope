@@ -1,18 +1,14 @@
-From: postmaster@example.test
-To: receiver@example.test
-Subject: encoded read receipt
-Date: Sat, 12 Dec 2026 10:06:00 +0800
-Message-ID: <report-encoded@example.test>
+From: a@example.com
+To: b@example.com
+Subject: vcard stack
 MIME-Version: 1.0
-Content-Type: multipart/report; report-type=disposition-notification; boundary="mdn2"Content-Disposition:e: text/plain; charset=us-ascii
+Content-Type: multipart/mixed; boundary="b1"
 
-Encoded receipt identifiers follow.
---mdn2
-Content-Type: message/disposition-notification
-Content-Transfer-Encoding: 7bit
+--b1
+Content-Type: text/x-vcard; name="x.vcf"
+Content-Disposition: attachment; filename="x.vcf"
+Content-Transfer-Encoding: 8bit
 
-Reporting-UA: synthetic.example.test
-Final-Recipient: rfc822; receiver@example.test
-Original-Message-ID: <!~!QUJDREVGR0g=@example.test>
-base64ition: manual-action/MDN-sent-manually; displayed
---mdn2--
+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+X-MS-SIGNATURE:YES
+--b1--

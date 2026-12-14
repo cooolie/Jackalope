@@ -1,42 +1,17 @@
-From: "Encoded =?utf-8?B?5byg5LiJ?=" <alice@example.test>
-To: "Bob" <bob@example.test>, undisclosed-recipients:;
-Cc: carol@example.test
-Reply-To: replies@example.test
-Subject: =?utf-8?Q?property_roundtrip_=E6=B5=8B=E8=AF=95?=
-Date: Sat, 12 Dec 2026 10:00:00 +0800
-Message-ID: <property-roundtrip@example.test>
+From: smime@example.com
+To: target@example.com
+Subject: smime encrypted
 MIME-Version: 1.0
-Content-Type: multipart/mixed; boundary="props"
-X-Mailer: synthetic mailer
-X-MimeOLE: Produced By Microsoft MimeOLE
-X-Priority: 3
-X-MSMail-Priority: Normal
-Importance: Normal
-Sensitivity: Normal
-Content-Class: urn:content-classes:message
-Thread-Index: Ac7Q7v7v7v7v7v7v7v7v7v7v7v7v7v7v7v7v7v7v7v7v7v7v
-Content-Language: en-US
-X-MS-Exchange-Organization-AuthAs: Internal
-X-MS-Exchange-Organization-AuthMechanism: 04
-X-MS-Exchange-Organization-AuthSource: EXCHANGE.example.test
-X-Custom-Header: alpha; beta="gamma"; delta*=utf-8''%E6%B5%8B%E8%AF%95
-
---props
-Content-Type: text/plain; charset=utf-8
-Content-Transfer-Encoding: quoted-printable
-
-property roundtrip body =E6=B5=8B=E8=AF=95
---props
-Content-Type: text/html; charset=utf-8
+Content-Type: application/pkcs7-mime; smime-type=enveloped-data; name="smime.p7m"
 Content-Transfer-Encoding: base64
+Content-Disposition: attachment; filename="smime.p7m"
 
-PGh0bWw+PGJvZHk+PHAgc3R5bGU9M2QnY29sb3I6cmVkJz5odG1sPC9wPjwvYm9keT48L2h0bWw+
---props
-Content-Type: application/octet-stream; name="a;b=c\".bin"
-Content-Disposition: attachment; filename*=utf-8''%E6%B5%8B%E8%AF%95.bin
-Content-ID: <attachment-one>
-Content-Location: files/attachment-one
-Content-Transfer-Encoding: base64
-
-AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=
---props--
+MIIB+QYJKoZIhvcNAQcDoIIB6jCCAeYCAQAxggFAMIIBPAIBADAkMBgxFjAUBgNVBAMTDU91dGxt
+aW1lIEZ1enoCCDimHWBPg7sXMA0GCSqGSIb3DQEBAQUABIIBADB+VnADOWaaitWj5Vpwo0oU/Va9
++PFr3FdioHfhHlIrn2Fh+bh4flp+btW4EWRAE8ZVUn0kHnYbyaZ64ZdA3d5NTBoknpJFk7pILHqt
+BnQIIK/sVgzLBi2G9cCZjj8NjouPHjIcaSE98ygBRQhLFMUSHLurJSEpvE3eZNGtwYY2JjnaYFe8
+ZhThZxCZFsxX0zo5e/APW4mYygWupZKAXbTzUOMY6S/BhtAXNHQGDbs91dACDAG8FNx+51m/rb/9
+mdRZwBXTRWzcVUs/Q6FHufc2VPDmeLQ5OBbozDVZ8axBh4Lp5QYxiTjG8hAE0MQhdqTgjhjG4JSf
++UIRer9GZcwwgZwGCSqGSIb3DQEHATAdBglghkgBZQMEASoEEM+PHCKmg2631NBzE9c8nhqAcHMA
+QgjuujkPChxklSwCBkNgxGTmIYOyM2uqcSTlX2VAopFtvhFIl/pccRewRV3Smd2jNMI4Jsm45wDS
+HFy/w9IsFr/hPQam3EBtakxxDx5bLkP60JFi39aX+A6WZjwMyfkGxc7e7XV0ToVm0HQwb+U=

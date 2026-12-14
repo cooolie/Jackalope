@@ -1,0 +1,41 @@
+Fexample.test with ESMTP id abc123; Sat, 12 Dec 206 10:00:00 +0800
+Resent-From: rfrom@example.test
+Resent-To: rto@example.test
+Resent-Date: Sat, 12 Dec 2026 10:05:00 +0800
+From: from@example.test
+Sender: sender@exÀmple.test
+To: to@example.test
+Cc: cc@example.test
+Bcc: bcc@example.test
+Reply-To: reply@example.test
+In-Reply-To: <pr\v@example.test>
+References: <r1@example.test> <r2@exa>ple.test>
+Repl‡-By: Sun, 13 Dec 2026 23:59:59 +0800
+Expiry-Date: Mon, 14 Dec 2026 c 2026 23:59:59 +0800
+Expiry-Date: Mon, 14 Dec 2026 c 2026 23:59:59 +0800
+Expiry-Date: Mon, 14 Dec 2026 c 2026 23:59:59 +0800
+Expiry-Date: Mon, 14 Dec 2026 c 2026 23:59:59 +0800
+Expiry-Date: Mon, 14 Dec 2026 c 2026 23:59:59 +0800
+Expiry-Date: Mon, 14 Dec 2026 c 2026 23:59:59 +0800
+Expiry-Date: Mon, 14 Dec 2026 c 2026 23:59:59 +0800
+Expiry-Date: Mon, 14 Dec 2026 c 2026 23:59:59 +0800
+Expiry-Date: Mon, 14 Dec 2026 23:59:59 +0840
+X-Unsent: 1
+Auto-Submitted: auto-replied
+X-Priority: 1 (Highest)øöN$t˜ËÓF¦ÆÉ{¼E0ª Ó)¿±ã”>ù	‰w—uØa©ã¾!2½{tivity: Company-Confidential
+X-MS-Has-Attach: yes
+Keywords: Alpha, wÈ ¹Ãê¾¸cJkBîÇw3\ÙuuenÁ¸ÂC«L &´ED^òö:iÏ1†ó}-Áˆ>øŸ4ã6’»T×Beta
+Comments: Test
+Subject: encoded read receipt
+Date: Sat, 12 -‘c 2026 10:06:00 +0800
+Message-ID: <report-encoded@example.test>
+MIME-VU}T¨è‘$ W§·™Ut$²ù*_y³Ì‰ÕçÖäûÌ.nüd¯ò†zI½³åÃpôÔ@çQN+SÄæáyKß]NDÖ®Dduà»Hersion: 1.0
+Content-Type: multipart/report; report-type=disposition-notification; boundary="mdn2"
+
+--mdn2
+Content-Type: text/plain; charset=us-ascii
+
+EÚcode-Disposition: aMÆ×è„R(&÷–lename="x.hqx"name*=utf-8''must be converted with BinHex 4.0)
+:#4!$!X@#m@b@e@
+--END--Œµ>]\ºY½Ö›qDöıì¢>îğ!¯â¬8Ñ„{â¹‚	8YÆ@Zc
+¢Û"„õâ/ª•ƒšŒÿQúãËëFà4ßğÊéÖ7£KÄ0Dsô„b.¸:wV©t9å‘Å6«îTEp«íİ-z’M€;nKş4M_Œvü”Ë÷ÓåY§@¢ÇµøÅ3)‡ãûÁõUÑj{°\2d8Jœ

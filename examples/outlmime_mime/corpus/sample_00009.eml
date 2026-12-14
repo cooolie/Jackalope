@@ -1,11 +1,44 @@
-From: tester@example.com
-To: target@example.com
-Subject: binhex
+From: org@example.test
+To: u@example.test
+Subject: Invite
 MIME-Version: 1.0
-Content-Type: application/mac-binhex40; name="x.hqx"
-Content-Transfer-Encoding: 7bit
-Content-Disposition: attachment; filename="x.hqx"
+Content-Type: text/calendar; method=CANCEL; charset="utf-8"
 
-(This file must be converted with BinHex 4.0)
-:#4!$!X@#m@b@e@
---END--
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Test//EN
+METHOD:CANCEL
+BEGIN:VTIMEZONE
+TZID:Pacific Standard Time
+BEGIN:STANDARD
+DTSTART:16011104T020000
+RRULE:FREQ=YEARLY;BYDAY=1SU;BYMONTH=11
+TZOFFSETFROM:-0700
+TZOFFSETTO:-0800
+END:STANDARD
+BEGIN:DAYLIGHT
+DTSTART:16010311T020000
+RRULE:FREQ=YEARLY;BYDAY=2SU;BYMONTH=3
+TZOFFSETFROM:-0800
+TZOFFSETTO:-0700
+END:DAYLIGHT
+END:VTIMEZONE
+BEGIN:VEVENT
+UID:evt12345@example.test
+SEQUENCE:1
+ORGANIZER;CN=Org:mailto:org@example.test
+ATTENDEE;CN=User;ROLE=REQ-PARTICIPANT;RSVP=TRUE:mailto:u@example.test
+DTSTART;TZID=Pacific Standard Time:20261213T100000
+DTEND;TZID=Pacific Standard Time:20261213T110000
+RRULE:FREQ=WEEKLY;COUNT=5;BYDAY=MO,WE,FR
+EXDATE;TZID=Pacific Standard Time:20261216T100000
+SUMMARY:Weekly Sync
+LOCATION:Conf A
+STATUS:CANCELLED
+BEGIN:VALARM
+ACTION:DISPLAY
+TRIGGER:-PT15M
+DESCRIPTION:Rem
+END:VALARM
+END:VEVENT
+END:VCALENDAR

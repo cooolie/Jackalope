@@ -1,21 +1,30 @@
-From: postmaster@example.test
-To: receiver@example.test
-Subject: encoded read receipt
-Date: Sat, 12 Dec 2026 10:06:00 +0800
-Message-ID: <report-encoded@example.test>
-MIME-VU}T¨è‘$ W§·™Ut$²ù*_y³Ì‰ÕçÖäûÌ.nüd¯ò†zI½³åÃpôÔ@çQN+SÄæáyKß]NDÖ®Dduà»Hersion: 1.0
-Content-Type: multipart/report; report-type=disposition-notification; boundary="mdn2"
+From: alice@example.test
+To: bob@example.test
+Subject: rich vcard
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="vcards"
 
---mdn2
-Content-Type: text/plain; charset=us-ascii
+--vcards
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
 
-EÚcoded receipt identifiers follow.From:n2
-Content-Type: message/disposition-notification
-Content-Transfer-Encoding:ä7bit
+contact attached
+--vcards
+Content-Type: text/x-vcard; charset=utf-8; name="=?utf-8?B?5byg5LiJLnZjYXJk?="
+Content-Disposition: attachment; filename*=utf-8''%E5%BC%A0%E4%B8%89.vcf
+Content-Transfer-Encoding: 8bit
 
-Reporting-UA: synthetic.e`ample.test
-Final-Recipient: rfc822; receiver@example.test
-Original-Message-ID: <!~!QUJDREVGR0g=@example.test>
-Disposition: manual-action/MDN-sent-manually; displayed
---mdn2--
-›ÃoYPÚŞã!ı±0»Øp#ß–8ı)s ‘ôp)xg‘"–¾of†ˆ¹ÚòãéË¥z|Ï8Æ^L
+BEGIN:VCARD
+VERSION:4.0
+FN:Zhang San
+N:San;Zhang;;;
+EMAIL;TYPE=INTERNET,HOME:zhang.san@example.test
+TEL;TYPE=CELL;VALUE=uri:tel:+8613800138000
+ADR;TYPE=WORK:;;No. 1 Example Road;Shanghai;;200000;China
+ORG:Example Company;Security
+TITLE:Researcher
+NOTE:This is a synthetic contact used for parser coverage.
+URL:https://example.test/contact
+UID:urn:uuid:6fdc733d-a36e-4b2e-8c19-a75aa8e756e7
+END:VCARD
+--vcards--

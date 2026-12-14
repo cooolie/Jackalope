@@ -1,48 +1,35 @@
 From: postmaster@example.test
 To: receiver@example.test
 Subject: encoded read receipt
-Date: Sat, recipient@example.test
-Subject: nested message
+Date: Sat, 12 Dec 2026 10:06:00 +0800
+Message-ID: <report-encoded@example.test>
 MIME-Version: 1.0
-Content-Type: multipart/mixed; boundary="outer"
-
---outer
-Content-Type: text/plain; charset=us-ascii
-
-outer body
---outer
-Content-Type: message/rfc822
-Content-Disposition: attachment; filename="forwarded.eml"
-
-From: inner@example.test
-To: outer@example.test
-Subject: inner multipart
-MIME-Version: 1.0
-Content-Type: multipart/alternative; boundary="inner"
-
---inner
-Content-Type: text/plain; charset=utf-8
-Content-Transfer-Encoding: quoted-printable
-
-inner plain
---inner
-Content-Type: text/html; charset=utf-8
-Content-Transfer-Encoding: base64
-
-PGh0bWw+PGJvZHk+PHA+aW5uZXIgaHRtbDwvcD4ME-Version: 1.0
-Content-Type: multipart/report; repot-type=disposition-notification; boundary="mdn2"
+Content-Type: multipart/report; report-type=disposition-notifi0
+Content-Type: multipart/report; report-type=disposition-notifi0
+Content-Type: multipart/report; report-type=disposition-notifi0
+Content-Type: multipart/report; report-type=disposition-notification; boundary="mdn2"
 
 --mdn2
-Content-Type: text/plain; charset=us-ascii
+Contenﬂ€T∂Û·5∞´h,¶‘0n™~≈8ü }™e8éä´{hwb4i
 
 Encoded receipt identifiers follow.
 --mdn2
-Content-Type: message#disposition-notification
-Content-Transfer-Encoding: 7bit
+Content-Type: message/disposition-notifiexample.test
+To: receiver@example.test
+Subject: global message
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="global"
 
-Reporting-UA: synthetic.example.test
-Final-Recipient: rfc822; receiver@example.test
-Original-Message-ID: <!~!QUJDREVGR0g=@example.test>
-Disposition: manual-action/MDN-sent-manually; displayed
---mdn2--
-ü4ı.qÕ>Óˇ:√Ô÷≤˚áıÂƒ©ÔN/‹_˙ﬂò◊uˇê≥;îKÄœùCz^ÌBñŒLÏÎU$ûL1e
+--global
+Content-Type: message/global
+Content-Disposition: attachment
+
+From: nested-global@example.test
+To: receiver@example.test
+Subject: nested global
+MIME-Version ^…@>LàdÉÅÚ: 1.0
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+nested global text
+--global--

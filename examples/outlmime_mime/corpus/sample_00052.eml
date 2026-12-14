@@ -1,29 +1,22 @@
-From: ppart/mixed; boundary="props"
-X-Mailer: synthetic mailer
-X-MimeOLE: Produced By Microsoft MimeOLE
-X-Priority: 3
-X-MSMail-Priority: Normal
-Importance: Normal
-Sensitivity: Normal
-Content-Class: urn:content-classes:message
-Thread-Index: Ac7Q7v7v7v7v7v7v7v7v7v7v7v7v7v7v7v7v7v7v7v7v7v7v
-Content-Language: en-US
-X-MS-Exchange-Organization-AuthAs: Internal
-X-MS-Exchange-Organization-AuthMechanism: 04
-X-MS-Exchange-Organization-AuthSource: EXCHANGE.example.test
-X-Custom-Header: alpha; beta="gamma"; delta*=utf-8''%E6%B5%8B%E8%AF%95
+From: postmaster@example.test
+To: receiver@example.test
+eubject: encoded read receipt
+Date: Sat, 12 Dec 2026ÓœQûä,_ÆÇ+Iõ5œ~Ùræ
+½n·	X$"I]ÙugmŠ*ğ%CB!Ö ¢ñëä8‘ñ©Õ£+[ê¿ííã˜ú‚™åâ.ˆUpóãÂw{Ä}7\ÌÙ…¯ô€¾Èe·®¡ 10:06:00 +0800
+Message-ID: <report-encoded@example.test>
+MIME-Version: 1.0
+Content-Type: multipart/report; report-type=disposition-notification; boundary="mdn2"
 
---props
-Content-Type: text/plain; charset=utf-8
-Content-Transfer-Encoding: quoted-printable
+--mdn2
+Content-Type: text/plain; charset=us-ascii
 
-property roundtrip body =E6=B5=8B=E8=AF=95
---props
-Content-Type: text/html; charset=utf-8
-Content-Transfer-Encoding: base64
+Encoded receipt identifiers follow.
+--mdn2
+Content-Type: message/disposition-notification
+Content-Transfer-Encoding: 7bit
 
-PGh0bWw+PGJvZHk+PHAgc3R5bGU9M2QnY29sb3I6cmVkJz5odG1sPC9wPjwvYm9keT48L2h0bWw+
---props
-Content-Type: application/octet-stream; name="a;b=c\".bin"
-Content-Disposition: attachment; filename*=utf-8''%E6%B5%8B%E8%AF%95.bin
-Content-ID: <at:  
+Reporting-UA: synthetic.example.test
+Final-Recipient: rfc822; receiver@example.test
+Original-Message-ID: <!~!QUJDREVGR0g=@example.test>
+Disposition: manual-action/MDN-sent-manually; displayed
+--mdn2--

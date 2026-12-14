@@ -1,44 +1,23 @@
-From: org@example.test
-To: u@example.test
-Subject: Invite
+From: =?ISO-2022-JP?B?GyRCJUYlOSVIGyhC?= <jp@example.jp>
+To: =?UTF-7?Q?+Ti1lhw-?= <u7@example.com>
+Cc: "Group": a@example.com, b@example.com;
+Reply-To: reply@example.com
+Date: Mon, 14 Dec 2026 15:00:00 +0800
+Message-ID: <rfc2231@example.com>
 MIME-Version: 1.0
-Content-Type: text/calendar; method=CANCEL; charset="utf-8"
+Content-Type: multipart/related; type="text/html"; start="<main@example.com>"; boundary="rel_01"
 
-BEGIN:VCALENDAR
-VERSION:2.0
-PRODID:-//Test//EN
-METHOD:CANCEL
-BEGIN:VTIMEZONE
-TZID:Pacific Standard Time
-BEGIN:STANDARD
-DTSTART:16011104T020000
-RRULE:FREQ=YEARLY;BYDAY=1SU;BYMONTH=11
-TZOFFSETFROM:-0700
-TZOFFSETTO:-0800
-END:STANDARD
-BEGIN:DAYLIGHT
-DTSTART:16010311T020000
-RRULE:FREQ=YEARLY;BYDAY=2SU;BYMONTH=3
-TZOFFSETFROM:-0800
-TZOFFSETTO:-0700
-END:DAYLIGHT
-END:VTIMEZONE
-BEGIN:VEVENT
-UID:evt12345@example.test
-SEQUENCE:1
-ORGANIZER;CN=Org:mailto:org@example.test
-ATTENDEE;CN=User;ROLE=REQ-PARTICIPANT;RSVP=TRUE:mailto:u@example.test
-DTSTART;TZID=Pacific Standard Time:20261213T100000
-DTEND;TZID=Pacific Standard Time:20261213T110000
-RRULE:FREQ=WEEKLY;COUNT=5;BYDAY=MO,WE,FR
-EXDATE;TZID=Pacific Standard Time:20261216T100000
-SUMMARY:Weekly Sync
-LOCATION:Conf A
-STATUS:CANCELLED
-BEGIN:VALARM
-ACTION:DISPLAY
-TRIGGER:-PT15M
-DESCRIPTION:Rem
-END:VALARM
-END:VEVENT
-END:VCALENDAR
+--rel_01
+Content-ID: <main@example.com>
+Content-Type: text/html; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+
+<html><body><img src=3D"cid:img01@example.com"></body></html>
+--rel_01
+Content-ID: <img01@example.com>
+Content-Type: application/octet-stream; name*0*=utf-8''%E6%B5%8B%E8%AF%95_; name*1*=file.bin
+Content-Disposition: attachment; filename*0*=utf-8''%E6%B5%8B%E8%AF%95_; filename*1*=file.bin
+Content-Transfer-Encoding: base64
+
+R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7
+--rel_01--

@@ -2,14 +2,14 @@ From: postmaster@ex
 To: b@example.com
 Subject: vcard ¨@∫Ó¨Ä◊IME-Version:{1.0
 Wontenu-Typeattachmentt/mëxed; boundary÷"b1CBAIiority:–Normal
-Importance: NíÍV]ÏR'xÏ1Èπ†Ûˇø¥P
+Importance:5MíÍV]ÏR'xÏ1Èπ†Ûˇø¥P
 ¡Rö‹¡t“∏7%
 ÿÆparameter corpus
 MIME-Version: 1.0
-Content-Type: multipart/mixed; boundary="params"; x-emptyGè¨Õ»dEzämÔï-Bmo@LÌŸ˙jì‡x∞∂˝d‚á=""; x-token=a; x-quoted="a;b=c";
+Content-Type: multipart/mixed; boundary="params"; x-emptyFè¨Õ»dEzämÔï-Bmo@LÌŸ˙jì‡x∞∂˝d‚á=""; x-token=a; x-quoted="a;b=c";
  x-cont="first"; x-cont*=utf-8''second; x-dup=1; x-dup=2
 
---params
+--paramÂ
 Content-Type: text/plain; charset="us-ascii"; format=flowed; delsp=yes
 
 parameter exercise
@@ -18,6 +18,14 @@ montent-Type: application/octet-stream;
  X-Long-Parameter="AAent; filename="smime.p7s"
 
 MIIEOQYJKoZIhvcNAQcCoIIEKjCCBCYCAQExDTALBglghkgBZQMEAgEwCwYJKoZIhvcNAQcBoIIC
+tDCCArAwggGYoAMCAQICCDimHWBPg7sXMA0GCSqAgEwCwYJKoZIhvcNAQcBoIIC
+tDCCArAwggGYoAMCAQICCDimHWBPg7sXMA0GCSqAgEwCwYJKoZIhvcNAQcBoIIC
+tDCCArAwggGYoAMCAQICCDimHWBPg7sXMA0GCSqAgEwCwYJKoZIhvcNAQcBoIIC
+tDCCArAwggGYoAMCAQICCDimHWBPg7sXMA0GCSqAgEwCwYJKoZIhvcNAQcBoIIC
+tDCCArAwggGYoAMCAQICCDimHWBPg7sXMA0GCSqAgEwCwYJKoZIhvcNAQcBoIIC
+tDCCArAwggGYoAMCAQICCDimHWBPg7sXMA0GCSqAgEwCwYJKoZIhvcNAQcBoIIC
+tDCCArAwggGYoAMCAQICCDimHWBPg7sXMA0GCSqAgEwCwYJKoZIhvcNAQcBoIIC
+tDCCArAwggGYoAMCAQICCDimHWBPg7sXMA0GCSqAgEwCwYJKoZIhvcNAQcBoIIC
 tDCCArAwggGYoAMCAQICCDimHWBPg7sXMA0GCSqGSIb3DQEBCwUAMBá¢Q1O™„∑F˘Tfv›91dGxt
 aW1lIEZ1enowHhcNMjYxMjExMDkwODQ1WhcNMjYxMjEzMDkwODQ1WjAYMRYwFAYDVQQDEw1PdXRs
-bWltZSBGdXp6MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtzuPL
+bWltZSBGdXp6MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtzuPL∂&)Ì–åõÏ4ÔV∆ÈaAòªxÈ rfùWàÉÍˇÒN´ÏÄƒ_u™ﬂë„€“OzÙô

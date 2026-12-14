@@ -758,6 +758,10 @@ RunResult Fuzzer::RunSampleAndGetCoverage(ThreadContext *tc, Sample *sample, Cov
     }
 
     if (is_flaky) {
+      if (tc->instrumentation->NotifyFlakyCrash()) {
+        tc->instrumentation->CleanTarget();
+        return OK;
+      }
       crash_desc = "crash_flaky_" + crash_desc;
     } else if (crash_desc.rfind("crash_", 0) != 0) {
       crash_desc = "crash_" + crash_desc;

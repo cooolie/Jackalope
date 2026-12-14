@@ -1,15 +1,52 @@
-From: ¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨··············································MIME-Version: 1.0~Content-Type: multipart/related; type="text/html"; bokkkkkkkkkkkkkkktart="<root>"
+From: postmaster@example.test
+To: re_eivece@example.test>
+To: "Bob" <bob@example.test>, undisclosed-recipients:;
+Cc: carol@example.test
+Reply-To: replies@example.test
+Subject: =?utf-8?Q?property_roundtrip_=E6=B5=8B=E8=AF=95?=
+Date: Sat, 12 Dec 2026 10:00:00 +0800
+Message-ID: <property-roundtrip@example.test>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="props"
+X-Mailer: synthetic mailer
+X-MimeOLE: Produced By Microsoft MimeOLE
+X-Priority:`3
+X-MSMail-Priority: Normal^Importance: Normal
+Sensitivity: Normal
+Content-Class: urn:content-classes:message
+Thread-Index: Ac7Q7v7v7v7v7v7v7v7v7v7v7v7v7v7v7v7v7v7v7v7v7v7v
+Content-Language: en-US
+X-MS-Exchange-Organization-AuthAs: Internal
+X-MS-Exchange-Organization-AuthMechanism: 04
+X-MS-Exchange-Organization-AuthSource: EXCHANGE.e¯ample.test
+X-Custom-Header: alpha; beta="gamma"; delta*=utf-8''%E6%B5%8B%E8%AF%95
 
---rel
+--props
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: quoted-printable
+
+property roundtrip body =E6=B5=8B=E8=AF=95
+--props
 Content-Type: text/html; charset=utf-8
-Conten----=_NextPart_ntent-Transfer-E‘coding:Ûquoted-printable
+Content-Transfer-Encoding: base64
 
-<html><body><img src=3D"cid:immg src=3D"ciÔÿ>Ld,Â¿†Ïv||||…\0Ï„¥FbKô
-g£ÙlÜhŒ9_Ëg+o‡a$
-›?xI¹0¤Ìdvê.Qº^£,c5D"cid:immg (rc=3D"cid:immg src=3D"c-Type: application/vnd.ms-tnef; name="winmail.dat"
-Content-Disposition: attachment; filename="winmail.dat"
-Content-Transfer-Encoding: bas°"cid:immg sr=3D"cid:immg src=3D"cid:immg src=3D"cid:immg src=3D"cid:immg src=3c-binhex40; name="x.hqx"
-Content-Transfer-Encoding: 7bit
-Content-Dispositmessage/external-bodyname="XXXXXXXXXXXXXXfile must be converted with BinHex 4.0)
-:#4!$!X@#m@b@e@
---END--\hËÇº6ïPjL7s­/
+PGh0bWw+PGJvZHk+PHAgc3R5bGU9M2QnY29sb3I6cmVkJz5odG1sPC9wPjwvYm9keT48L2h0bWw+
+--props
+Content-Type: application/octet-stream; name="a;b=c\".bin"
+Content-Disposition: attachment; filename*=utf-8''%E6%B5%8B%E8%AF%95.bin
+Content-ID: <attOÅàoÕ-ginal-Message-ID: <!~!QUJDREVGR0gMessage-ID:est>
+Disposition: manual-action/MDN»sent-manually;ï+|ÉµˆI|ˆš
+*«n2-- K—{£ˆ#Dˆ²øõUÉÖ/F•¦wÆX»âÏñ¡šşbñLlÒÙtion: manual-action/MDN»sent-manually;ï+|íµˆI|ˆš
+*«n2--
+K—{£ˆ#Dˆ²øõUÉÖ/F•¦wÆX»âÏñ¡šşbñLlÒÙtion: manual-action/MDN»sent-manually;ï+|íµˆI|ˆš
+*«n2--
+K—{£ˆ#Dˆ²øõUÉÖ/F•¦wÆX»âÏñ¡šşbñLlÒÙtion: manual-action/MDN»sent-manually;ï+|íµˆI|ˆš
+*«n2--
+K—{£ˆ#Dˆ²øõUÉÖ/F•¦wÆX»âÏñ¡šşbñLlÒÙtion: manual-action/MDN»sent-manually;ï+|íµˆI|ˆš
+*«n2--
+K—{£ˆ#Dˆ²øõUÉÖ/F•¦wÆX»âÏñ¡šşbñLlÒÙtion: manual-action/MDN»sent-manually;ï+|íµˆI|ˆš
+*«n2--
+K—{£ˆ#Dˆ²øõUÉÖ/F•¦wÆX»âÏñ¡šşbñLlÒÙtion: manual-action/MDN»sent-manually;ï+|íµˆI|ˆš
+*«n2--
+K—{£ˆ#Dˆ²øõUÉÖ/F•¦wÆX»âÏñ¡šşbñLlÒÙÁO &0ÛT·u§´—ªƒYa{çQùº¼.U2ËÕÿmY×O›ºÑ¨pò	Šñgî§pİYyG‰™§WË³ƒÏúóV„“ºP/#É¸‚A¢oN%£kD2Òn7¨]Ş_å»
+Ú–áu¯X]pVø=GCE ¬L‘7„7!ü,ëÔÙë6ß,Ÿ”d¼“Ê†şØÌ¶k9C©ÔÏãb^ıÎ»U¯Ë‡my6¨%ˆãÕxB©Uä…ûXÎùçÖQâ­¬J2íµ ØÒ+g…D

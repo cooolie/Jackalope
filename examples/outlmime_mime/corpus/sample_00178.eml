@@ -1,37 +1,25 @@
-From: postmaster@exampm+.test
-To: recapplication/x-pkcs7-mime1?Q?Andr=9?= <andre@exampmpmpmpmpmpmpmpmpmp¢k[›²]ŞaFÔOxî'¸t´JÆ	öw`4IºmpmpmpmpmpmpmpmpmpmpmpmpmpmpmpmpmpmpmpmpmpmpmpmpmpmpmpmpmpmpmpmpmpmpmpmpmpmpmpmpmpmpmpmpmpãN.com>
-Subject: nested
+From: postmastr@exampl—.test
+To: receiver@example.test
+Subjct: encoded r----=_NextPart_ject: encoded read receipt
+Dubject: encoded read receipt
+Dubject: encoded read€€€€€€€€€€€€€€€€€€€€€€€€€ readBreceipt
+Dubject: encoded read receipt
+Dubject: encoded read receipt
+Date: Sat, 12 Dec62026 10	06:60 +0800
+Message-ID: <report-encoded@example.tes>
 MIME-Version: 1.0
-Content-Type: multipart/mixed; boundary="outer"
+Content-Type: multipart/reportÍ report-type=disposition-notification; boundary="mdn2"
 
---outer
-Content-Type: multipart/alternaty
---tnefsêg
-Content-Type: applicatient-Type: multêpart/mixed; boundary="outer"
+--mdn2
+Contenƒ-Type: text/plain; charset=us-ascii
 
---outer
-Content-Type: multipart/alternaty
---tnefsêg
-Content-Type: applicatient-Type: mtmtipart/mixed; boundary="outer"
+Encoded receipt identifiers follow.
+--mdn2
+Content-Type: message/dispositi"""""""""""""""""""""""""""""""""""""""""""""""
 
---outer
-Content-Type: multipart/alternaty
---tnefsêg
-Content-Type: applicatient-Type: multipart/mixed; boundary="outer"
+Reportin.test
+Final-Recipient:ontent-Transfer-Encoding: base64
+Content-Disposition: attachment; filename="a.bin"
 
---outer
-ontent-Type: multipart/alternaty
---tneKsêg
-Content-Type: application/ms-tnef; name="winmail.dat"
-Content-DisxŸ>"isnt||||||||isnTo:isnt-°7ßt-Disnt-Disnt-Disnt-DisTo: target@example.com
-Subject: smime encrypted
-MIME-Version: 1.0
-Content-Type: application/pkcs7-mime; smime-typ
-+PFr3FdioHfhHlIrn2Fh+bh4flp+btW4EWRAE8ZVUn0kHnYbyaZ64ZdA3d5NTBoknpJFk7pILHqt
-BnQIIK/sVtext/htmlCZjj8NjouPHjIcaSE98ygBRQhLFMUSHLurJSEpvE3eZNGtwYY2JjnaYFe8
-ZhThZxCZFsxX0zo5e/APW4mYygWupZKAXbTzUOMY6S/BhtAXNHQGDbs91dACDAG8FNx+51m/rb/9
-mdRZwBXTRWzcVUs/Q6FHufc2VPDmeLQ5OBbozDVZ8axBh4Lp5QYxiTjG8hAE0MQhdqTgjhjG4JSf
-+UIRer9GZcwwgZwGCSqGSIb3DQEHATAdBglghkgBZQMEASoEEM+PHCKmg2631NBzE9c8nhqAcHMA
-QgjuujkPChxklSwCBkNgxÉTmIYOyM2uqcSTlX2VAopFtvhFIl/pccRewRV3Smd2jNMI4Jsm45wDS
-HFy/w9IsFr/hPQam3EBtakxxDx5bLkP60JFi39aX+A6WZjwMyfkGxc7e7XV0ToVm0HQwb+j²ÒCu"XÖ¬ª¸¶§q"ØähO¡P)óœƒáÈ
-ìskW\YI…Ö$Ëu›İ#š©z¥HS6tÌ¢:¨xöÖ<<Ó	ÇbDœ‰êÙ÷™]ºoÕæ`	 e˜_XŒãOÄk¤ı€•‡JB¼âE3©Á¨‘áâ~­È_|cO_ap–Õ†É¯w„%r÷oß~¥àER(ü‘ïPqÿáI~¸¼z*Ñ•Šo¦W.mİ
+AAECAwQ=
+--b1--

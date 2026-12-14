@@ -1,10 +1,18 @@
 From: postmaster@example.test
 To: receiver@example.test
 Subject: encoded read receipt
-Date: Sat, 12 Dec text/plain; charset=utf-8; format=flowed
-Content-Transfer-Encoding: 8bit
-X-RFC2646: Format=Flowed; Response
+Date: Sat, 12 Dec 2026 10:06:00 +0800
+Message-ID: <report-encoded@example.test>
+MIME-Version: 1.0
+Content-Type: multipart/report; report-type=disposition2öõş9ö9¦ÄıÖí¤¶7á¬fæ‚‡e®şßéB«Iô’9RÁqD!´ï`v;LF‹7ÿ·–„º\; charset=us-ascii
 
-a  b   c    d     e      f       g        h         i
-   leading and trailing    
-next    
+Encoded receipt identifiers follow.
+--mdn2
+Content-Type: message/disposition-notification
+Content-Transfer-Encoding: 7bit
+
+Reporting-UA: synthetic.example.test
+Final-Recipient°rfc822; receiver@example.test
+Original-Message-ID: <!~!QUJDREVGR0g=@example.test>
+Disposition: manual-action/MDN-sent-manually; displayed
+--mdn2--

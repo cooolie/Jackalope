@@ -1,20 +1,19 @@
 From: a@example.test
 To: b@example.test
-Subject: TNEF
+Subject: AppleDouble
 MIME-Version: 1.0
-Content-Type: multipart/mixed; boundary="tnef_bnd"
+Content-Type: multipart/appledouble; boundary="ad_bnd"
 
---tnef_bnd
-Content-Type: text/plain
-
-Body
---tnef_bnd
-Content-Type: application/ms-tnef; name="winmail.dat"
+--ad_bnd
+Content-Type: application/applefile; name="macdoc.txt"
 Content-Transfer-Encoding: base64
 
-eJ8+IjQSAQaQCAAEAAAAAAABAAEAAQeQBgAIAAAA5AQAAAAAAADoAAEIgAcACQAAAElQTS5Ob3Rl
-AKoCAQSAAQATAAAAVE5FRiBDbGVhbiBTdWJqZWN0ACAGAQOQBgAYAAAAAQAAAB8ANwABAAAABgAA
-AEgAaQAAAAAADwECApAGAA4AAAABAAAAAAAAAAAAAAAAAAEAAhCAAQAIAAAAZG9jLnR4dADEAgIP
-gAYAGAAAAEhlbGxvIFRORUYgYXR0YWNobWVudCENCsIH
+AAUWBwACAAAAAAAAAAAAAAAAAAAAAAAAAAMAAAADAAAAPgAAAAoAAAAJAAAASAAAACAAAAACAAAA
+aAAAACBtYWNkb2MudHh0VEVYVHR0eHQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSU1JDUlNSQ1JT
+UkNSU1JDUlNSQ1JTUkNSU1JDUlNSQw==
 
---tnef_bnd--
+--ad_bnd
+Content-Type: text/plain; name="macdoc.txt"
+
+Data fork content.
+--ad_bnd--

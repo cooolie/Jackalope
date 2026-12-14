@@ -1234,9 +1234,11 @@ void TinyInst::OnCrashed(Exception *exception_record) {
 #if defined(WIN32) || defined(_WIN32) || defined(__WIN32)
   // Auto-detect and recover from GUARD_CF / .rdata pointer-patching faults inside
   // TinyInst's instrumented code cache when -patch_module_entries was not forced.
+  last_crash_patched_module = NULL;
   if (!patch_module_entries_explicit &&
       (EffectivePatchModuleEntries(module) & PatchModuleEntriesValue::DATA) &&
       exception_record->type == ACCESS_VIOLATION) {
+    last_crash_patched_module = module;
     size_t acc = (size_t)exception_record->access_address;
     bool is_non_canonical = (acc == (size_t)-1);
     bool is_trampoline_fault = false;
@@ -1255,6 +1257,7 @@ void TinyInst::OnCrashed(Exception *exception_record) {
     if (should_disable) {
       module->disable_patch_module_entries = true;
       instrumentation_recovered_on_crash = true;
+      last_crash_patched_module = NULL;
       module->entry_offsets.clear();
       module->patched_entries_this_run.clear();
       module->data_ptr_slots.clear();
@@ -1265,6 +1268,28 @@ void TinyInst::OnCrashed(Exception *exception_record) {
              module->module_name.c_str(), exception_record->access_address);
     }
   }
+#endif
+}
+
+bool TinyInst::NotifyFlakyCrash() {
+#if defined(WIN32) || defined(_WIN32) || defined(__WIN32)
+  ModuleInfo *module = last_crash_patched_module;
+  last_crash_patched_module = NULL;
+  if (!module || patch_module_entries_explicit) return false;
+  if (!(EffectivePatchModuleEntries(module) & PatchModuleEntriesValue::DATA)) return false;
+
+  module->disable_patch_module_entries = true;
+  module->entry_offsets.clear();
+  module->patched_entries_this_run.clear();
+  module->data_ptr_slots.clear();
+  module->ext_iat_slots.clear();
+  module->ext_delay_ranges.clear();
+  module->data_ptr_slots_ready = false;
+  printf("[TinyInst] Auto-disabled patch_module_entries for %s after flaky instrumented crash\n",
+         module->module_name.c_str());
+  return true;
+#else
+  return false;
 #endif
 }
 

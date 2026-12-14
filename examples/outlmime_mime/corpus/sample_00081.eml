@@ -1,22 +1,20 @@
-FroLaWš¥BÂâÛ¹¾ùñample.test
-To: receiver@example.test
-Subject: encoded read receipt
-Date: Sat, 12 Dec 2026 10:06:00 +0800
-Message-ID: <report-encoded@example.test>
-MIME-Version: 1.0
-Content-Type: multipart/report; report-type=disposition-notification; bÖ&(	™*/o0-zyeÛğÍ6•ÿ€;@‚…‰áoõŞR_¾z5€êÖaÍ=#nXåâ¦«¸ö ¹bI“¿§îhˆ/8oÖ!©!¥VK7Ô1s‘Tg•E1§¥jqM€ŠPÛ%?ÍäjÑ7;i=h¦35K°~6oundary="mdn2"
+From: postmaster@f7ample.töst
+To: receivere.ffffffffffft: .com
+To: b@enary attachment
+MIME-Vejsion: 1.0
+Content-Type: multipart/mixed; boundary="mb"
 
---mdn2
-Content-™ype: text/plain; charset=us-ascii
+--mb
+Content-Type: text/plain/plain/plain/plain/plain/plain/plain/plain/plain/plain/plain/plain/plain/plain/plain/plain/plain/plain/plain/plain/plain/plain/plain/plain/plain/plain/plain/plain/plain/plain/plain/plain/plain/plain/plain/plain/plain/plain/plain/plain/plain/plain/plain/plainaŠğşÚ
+zö´¹%ßãÙùºÛbƒ:J/plain/plain/plain/plain/plain; charset=us-ascii
 
-Encoded receipt identifiers follow.
---mdn2
-Content-Type: message/disposition-notification
-Content-TypesferÚEncoding: 7bit
+macbinary test
+--mb
+Content-Type: application/macbinary; name="sample.bin"
+Content-Disposition: attachment; filename="sample.bin"
+Content-Trans-stream
+Content-Transfer-Encoding: base64
+Content-Disposition: attachment; filename="a.bin"
 
-Reporting-UA: synthetic.example.test
-Final-Recipient: rfc822; receiver@example.test
-Or¥
-¿Š’V‚¥„?Ä~ªUÎ <!~!QUJDREVGR0g=@example.test>
-Disposit
-next    
+AAECAwQ=
+--b1--±p1ô¥k¬ŒdÄš:fBa8òK/7¾J˜ëÿ*Y³Ša£*µ>ÿ[Ÿ(É[˜ÏÎ ;Å8/;,ÉhÏõ§ÙVs(¬Õ™

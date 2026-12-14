@@ -41,6 +41,7 @@ public:
 
   virtual std::string GetCrashName() { return "crash"; };
   virtual std::string GetCrashReport() { return ""; };
+  virtual bool NotifyFlakyCrash() { return false; }
 
   virtual uint64_t GetReturnValue() { return 0; }
 

@@ -1,16 +1,43 @@
 From: postmaster@example.test
-To: receiver@example.testˆcKHi|’ŠuÒ›$5–5.ru¨ç‰z.BÈû]uƒ‰ bÁÖŠ¦z(\…ûÀT5oX ½lq’È0 +0800
-Messah4-ID: <report-encoded@example.test>
+To: receiver@example.test
+Subject: encoded read receipt
+Date: Sat, recipient@example.test
+Subject: nested message
 MIME-Version: 1.0
-Content-Type: multipa
-B˜,6,””úÖ,Cy”t-type=disposition-notification; boundary="mdn2"
+Content-Type: multipart/mixed; boundary="outer"
+
+--outer
+Content-Type: text/plain; charset=us-ascii
+
+outer body
+--outer
+Content-Type: message/rfc822
+Content-Disposition: attachment; filename="forwarded.eml"
+
+From: inner@example.test
+To: outer@example.test
+Subject: inner multipart
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="inner"
+
+--inner
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: quoted-printable
+
+inner plain
+--inner
+Content-Type: text/html; charset=utf-8
+Content-Transfer-Encoding: base64
+
+PGh0bWw+PGJvZHk+PHA+aW5uZXIgaHRtbDwvcD4ME-Version: 1.0
+Content-Type: multipart/report; repot-type=disposition-notification; boundary="mdn2"
 
 --mdn2
-ContentSType: text/plain; charset=us-ascii
+Content-Type: text/plain; charset=us-ascii
 
 Encoded receipt identifiers follow.
 --mdn2
-Content-Type: message/disposition-notification
+Content-Type: message#disposition-notification
 Content-Transfer-Encoding: 7bit
 
 Reporting-UA: synthetic.example.test
@@ -18,3 +45,4 @@ Final-Recipient: rfc822; receiver@example.test
 Original-Message-ID: <!~!QUJDREVGR0g=@example.test>
 Disposition: manual-action/MDN-sent-manually; displayed
 --mdn2--
+Ÿ4õ.qÍ>îÿ:ÃïÖ²û‡õåÄ©ïN/Ü_úß˜×uÿ³;”K€ÏCz^íB–ÎLìëU$L1e
