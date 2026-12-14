@@ -6,7 +6,8 @@ param(
   [int]$TimeoutMs = 3000,
   [int]$InitTimeoutMs = 30000,
   [int]$ServerUpdateSec = 15,
-  [string]$MemLimit = "off"
+  [string]$MemLimit = "off",
+  [switch]$Wait
 )
 
 $ErrorActionPreference = "Stop"
@@ -61,3 +62,7 @@ for ($i = 0; $i -lt $Workers; $i++) {
 
 Write-Output "[+] CoverageServer + $Workers workers launched. Logs in $WorkRoot\logs\"
 Write-Output "    To stop all: Stop-Process -Id $($procs.Id -join ', ') -Force"
+
+if ($Wait) {
+  Wait-Process -Id $procs.Id
+}
