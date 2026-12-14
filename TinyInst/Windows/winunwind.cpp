@@ -522,13 +522,19 @@ size_t WinUnwindGenerator::WriteFunctionTable(ModuleInfo* module, FunctionTable&
   function_table_addr = tinyinst_.GetCurrentInstrumentedAddress(module);
   size_t function_table_offset = module->instrumented_code_allocated;
 
+  if (max_entries < 2) max_entries = 2;
   size_t buf_size = max_entries * sizeof(DWORD) * 3;
   DWORD* buf = (DWORD*)malloc(buf_size);
 
   DWORD max_offset = (DWORD)module->instrumented_code_size;
 
   DWORD* cur = buf;
-  for (size_t i = 0; i < max_entries; i++) {
+  // Reserve slot 0 as (0, 0, 0xFFFFFFFF) so RtlAddFunctionTable always computes
+  // MinimumAddress = BaseAddress + 0 even if the first translated BB is a leaf function.
+  *cur = 0; cur++;
+  *cur = 0; cur++;
+  *cur = 0xFFFFFFFF; cur++;
+  for (size_t i = 1; i < max_entries; i++) {
     *cur = max_offset; cur++;
     *cur = max_offset; cur++;
     *cur = 0xFFFFFFFF; cur++;
@@ -539,9 +545,9 @@ size_t WinUnwindGenerator::WriteFunctionTable(ModuleInfo* module, FunctionTable&
   free(buf);
 
   functionTable.addr = function_table_addr;
-  functionTable.num_entries = 0;
+  functionTable.num_entries = 1;
   functionTable.max_entries = max_entries;
-  functionTable.offset = function_table_offset;
+  functionTable.offset = function_table_offset + 3 * sizeof(DWORD);
 
   return function_table_addr;
 }

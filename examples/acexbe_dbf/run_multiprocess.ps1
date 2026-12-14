@@ -4,7 +4,7 @@ param(
   [string]$WorkRoot = "R:\acexbe_mp",
   [int]$Port = 12345,
   [int]$TimeoutMs = 3000,
-  [int]$InitTimeoutMs = 30000,
+  [int]$InitTimeoutMs = 90000,
   [int]$ServerUpdateSec = 15,
   [string]$MemLimit = "off",
   [switch]$Wait
@@ -36,7 +36,7 @@ for ($i = 0; $i -lt $Workers; $i++) {
   New-Item -ItemType Directory -Path $outDir -Force | Out-Null
 
   $argsList = @(
-    "-xbase", "-nthreads", "1", "-minimize_samples",
+    "-xbase", "-nthreads", "1", "-minimize_samples", "-generate_unwind",
     "-memlimited", $MemLimit,
     "-in", $InDir,
     "-out", $outDir,

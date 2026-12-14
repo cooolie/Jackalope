@@ -317,8 +317,10 @@ int main(int argc, char **argv)
   }
 
   if (is_xbase) {
-    // Default -fast_loop false for heavy ODBC/ACE targets unless user explicitly sets -fast_loop
+    // Default -fast_loop false and -generate_unwind for heavy ODBC/ACE targets
+    // unless user explicitly overrides them (needed for x64 SEH unwind across instrumented ACEXBE.DLL).
     bool has_fast_loop = false;
+    bool has_unwind_opt = false;
     int dash_idx = argc;
     for (int i = 1; i < argc; ++i) {
       if (strcmp(argv[i], "--") == 0) {
@@ -327,16 +329,25 @@ int main(int argc, char **argv)
       }
       if (strcmp(argv[i], "-fast_loop") == 0) {
         has_fast_loop = true;
+      } else if (strcmp(argv[i], "-generate_unwind") == 0 ||
+                 strcmp(argv[i], "-patch_return_addresses") == 0) {
+        has_unwind_opt = true;
       }
     }
-    if (!has_fast_loop) {
+    if (!has_fast_loop || !has_unwind_opt) {
       std::vector<char*> new_argv;
-      new_argv.reserve(static_cast<size_t>(argc) + 2);
+      new_argv.reserve(static_cast<size_t>(argc) + 4);
       for (int i = 0; i < dash_idx; ++i) new_argv.push_back(argv[i]);
-      static char kFastLoopFlag[] = "-fast_loop";
-      static char kFastLoopFalse[] = "false";
-      new_argv.push_back(kFastLoopFlag);
-      new_argv.push_back(kFastLoopFalse);
+      if (!has_fast_loop) {
+        static char kFastLoopFlag[] = "-fast_loop";
+        static char kFastLoopFalse[] = "false";
+        new_argv.push_back(kFastLoopFlag);
+        new_argv.push_back(kFastLoopFalse);
+      }
+      if (!has_unwind_opt) {
+        static char kGenUnwindFlag[] = "-generate_unwind";
+        new_argv.push_back(kGenUnwindFlag);
+      }
       for (int i = dash_idx; i < argc; ++i) new_argv.push_back(argv[i]);
       fuzzer->Run(static_cast<int>(new_argv.size()), new_argv.data());
       return 0;
