@@ -14,7 +14,7 @@
 // Shared memory configuration matching Jackalope's SampleDelivery (SHM)
 static constexpr uint32_t MAX_SAMPLE_SIZE = 1000000;
 static constexpr size_t SHM_SIZE = 4 + MAX_SAMPLE_SIZE;
-static constexpr uint32_t DOCEX_REUSE_INTERVAL = 100;
+static constexpr uint32_t DOCEX_REUSE_INTERVAL = 300;
 
 // MSO.DLL ordinal exports (verified on 16.0.20527.20194 and 16.0.20729.20052)
 static constexpr uintptr_t ORD_DOCEX_GET_SUPPORTED_FMTS = 63217; // void __cdecl MsoGetSupportedDocExFormats(unsigned long*)
@@ -36,9 +36,13 @@ static FnDocExCreate g_docex_create = nullptr;
 static FnDocExReuse  g_docex_reuse  = nullptr;
 
 static void *g_pex = nullptr;
-static wchar_t g_pdf_path[MAX_PATH] = {};
+static wchar_t g_out_path[MAX_PATH] = {};
+static wchar_t g_tmp_dir[MAX_PATH] = {};
 static uint32_t g_pages_since_reuse = 0;
 static uint32_t g_consec_errors = 0;
+static unsigned long g_doc_fmt = 1;     // 1 = PDF, 2 = XPS
+static bool g_alternate_fmt = false;    // /fmt:both alternates PDF & XPS on reset
+static uint32_t g_reset_count = 0;
 
 struct StubDocExporterSite {
   void **vtbl;
@@ -167,20 +171,27 @@ static bool reset_docex_doc() {
     static_cast<IUnknown *>(g_pex)->Release();
     g_pex = nullptr;
   }
-  DeleteFileW(g_pdf_path);
+  if (g_out_path[0]) DeleteFileW(g_out_path);
   if (!g_docex_create) return false;
-  if (g_docex_create(1, &g_pex, &g_site, L"Word") < 0 || !g_pex) {
+
+  unsigned long fmt = g_alternate_fmt ? ((g_reset_count & 1u) ? 2ul : 1ul) : g_doc_fmt;
+  ++g_reset_count;
+  swprintf(g_out_path, MAX_PATH, L"%lsmso_docex_fuzz_%lu.%ls",
+           g_tmp_dir, GetCurrentProcessId(), (fmt == 2ul) ? L"xps" : L"pdf");
+  DeleteFileW(g_out_path);
+
+  if (g_docex_create(fmt, &g_pex, &g_site, L"Word") < 0 || !g_pex) {
     g_pex = nullptr;
     return false;
   }
   auto **vt = *reinterpret_cast<void ***>(g_pex);
-  long hr = reinterpret_cast<FnHrCreateDoc>(vt[3])(g_pex, g_pdf_path);
+  long hr = reinterpret_cast<FnHrCreateDoc>(vt[3])(g_pex, g_out_path);
   g_pages_since_reuse = 0;
   g_consec_errors = 0;
   if (hr < 0) {
     static_cast<IUnknown *>(g_pex)->Release();
     g_pex = nullptr;
-    DeleteFileW(g_pdf_path);
+    DeleteFileW(g_out_path);
     return false;
   }
   return true;
@@ -215,6 +226,12 @@ extern "C" __declspec(dllexport) void fuzz(char *arg) {
   } else {
     return;
   }
+
+  // Fast EMF header pre-filter: skip non-EMF / truncated inputs before calling SetEnhMetaFileBits
+  if (sample_size < 88) return;
+  uint32_t emr_type = 0;
+  memcpy(&emr_type, g_sample_buf, sizeof(emr_type));
+  if (emr_type != 1u) return; // EMR_HEADER == 1
 
   HENHMETAFILE hemf = SetEnhMetaFileBits(sample_size, g_sample_buf);
   if (hemf) {
@@ -253,26 +270,30 @@ static bool parse_fuzz_arg(std::string &out_arg, bool &out_is_shm) {
   if (!argv) return false;
   bool found = false;
   for (int i = 1; i < argc; ++i) {
-    if (wcsncmp(argv[i], L"/shm:", 5) == 0) {
+    if (_wcsicmp(argv[i], L"/fmt:xps") == 0) {
+      g_doc_fmt = 2;
+      g_alternate_fmt = false;
+    } else if (_wcsicmp(argv[i], L"/fmt:pdf") == 0) {
+      g_doc_fmt = 1;
+      g_alternate_fmt = false;
+    } else if (_wcsicmp(argv[i], L"/fmt:both") == 0) {
+      g_alternate_fmt = true;
+    } else if (wcsncmp(argv[i], L"/shm:", 5) == 0) {
       out_arg = wide_to_utf8(argv[i] + 5);
       out_is_shm = true;
       found = true;
-      break;
     } else if (wcsncmp(argv[i], L"/file:", 6) == 0) {
       out_arg = wide_to_utf8(argv[i] + 6);
       out_is_shm = false;
       found = true;
-      break;
     } else if ((wcscmp(argv[i], L"/fuzzshm") == 0 || wcscmp(argv[i], L"-m") == 0) && i + 1 < argc) {
       out_arg = wide_to_utf8(argv[++i]);
       out_is_shm = true;
       found = true;
-      break;
     } else if ((wcscmp(argv[i], L"/fuzzfile") == 0 || wcscmp(argv[i], L"-f") == 0) && i + 1 < argc) {
       out_arg = wide_to_utf8(argv[++i]);
       out_is_shm = false;
       found = true;
-      break;
     }
   }
   LocalFree(argv);
@@ -306,20 +327,18 @@ static DWORD WINAPI HarnessThread(LPVOID) {
   g_docex_reuse = reinterpret_cast<FnDocExReuse>(
       GetProcAddress(hmso, reinterpret_cast<LPCSTR>(ORD_DOCEX_REUSE)));
 
-  wchar_t tmp_dir[MAX_PATH] = {};
-  GetTempPathW(MAX_PATH, tmp_dir);
-  swprintf(g_pdf_path, MAX_PATH, L"%lsmso_docex_fuzz_%lu.pdf", tmp_dir, GetCurrentProcessId());
+  GetTempPathW(MAX_PATH, g_tmp_dir);
+
+  std::string fuzz_arg;
+  if (!parse_fuzz_arg(fuzz_arg, g_use_shared_memory)) {
+    TerminateProcess(GetCurrentProcess(), 4);
+  }
 
   if (!reset_docex_doc()) {
     TerminateProcess(GetCurrentProcess(), 3);
   }
 
   install_mso_tmp_cleanup_hook();
-
-  std::string fuzz_arg;
-  if (!parse_fuzz_arg(fuzz_arg, g_use_shared_memory)) {
-    TerminateProcess(GetCurrentProcess(), 4);
-  }
 
   if (g_use_shared_memory) {
     if (!setup_shmem(fuzz_arg.c_str())) {
@@ -332,11 +351,13 @@ static DWORD WINAPI HarnessThread(LPVOID) {
 
   // Clean exit after -iterations finishes
   if (g_pex) {
+    auto **vt = *reinterpret_cast<void ***>(g_pex);
+    reinterpret_cast<FnHrFinalize>(vt[13])(g_pex);
     if (g_docex_reuse) g_docex_reuse(g_pex);
     static_cast<IUnknown *>(g_pex)->Release();
     g_pex = nullptr;
   }
-  DeleteFileW(g_pdf_path);
+  if (g_out_path[0]) DeleteFileW(g_out_path);
   cleanup_mso_tmp_files();
   TerminateProcess(GetCurrentProcess(), 0);
   return 0;
